@@ -120,9 +120,11 @@ class NewsFeedRepository(
 
         var insideItem = false
         var title = ""
-        var description = ""
+        var rawDescription = ""
         var link = ""
         var pubDate = ""
+        var author = ""
+        var imageUrl = ""
 
         var eventType = parser.eventType
         while (eventType != XmlPullParser.END_DOCUMENT && result.size < limit) {
@@ -132,35 +134,65 @@ class NewsFeedRepository(
                     if (tagName == "item" || tagName == "entry") {
                         insideItem = true
                         title = ""
-                        description = ""
+                        rawDescription = ""
                         link = ""
                         pubDate = ""
+                        author = ""
+                        imageUrl = ""
                     } else if (insideItem) {
                         when (tagName) {
                             "title" -> title = safeNextText(parser)
-                            "description", "summary" -> description = stripHtml(safeNextText(parser))
+                            "description", "summary", "content:encoded" -> {
+                                val chunk = safeNextText(parser)
+                                if (rawDescription.isBlank() || tagName == "content:encoded") {
+                                    rawDescription = chunk
+                                }
+                                if (imageUrl.isBlank()) {
+                                    imageUrl = extractImgSrc(chunk)
+                                }
+                            }
                             "link" -> {
                                 val href = parser.getAttributeValue(null, "href")
-                                link = if (!href.isNullOrBlank()) href else safeNextText(parser)
+                                val nextLink = if (!href.isNullOrBlank()) href else safeNextText(parser)
+                                if (link.isBlank() && nextLink.isNotBlank()) link = nextLink
                             }
-                            "pubdate", "updated", "published" -> pubDate = safeNextText(parser)
+                            "pubdate", "updated", "published", "dc:date" -> pubDate = safeNextText(parser)
+                            "author", "dc:creator" -> {
+                                val candidate = stripHtml(safeNextText(parser)).take(100)
+                                if (candidate.isNotBlank() && author.isBlank()) author = candidate
+                            }
+                            "media:content", "media:thumbnail", "enclosure" -> {
+                                val mediaType = parser.getAttributeValue(null, "type").orEmpty().lowercase()
+                                val urlAttr = parser.getAttributeValue(null, "url").orEmpty().trim()
+                                val looksLikeImage = mediaType.startsWith("image/") ||
+                                    tagName == "media:thumbnail" ||
+                                    Regex("\\.(jpg|jpeg|png|webp)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(urlAttr)
+                                if (imageUrl.isBlank() && looksLikeImage && isSafeHttpsUrl(urlAttr)) {
+                                    imageUrl = urlAttr
+                                }
+                            }
                         }
                     }
                 }
                 XmlPullParser.END_TAG -> {
                     if ((tagName == "item" || tagName == "entry") && insideItem) {
                         val cleanTitle = stripHtml(title).trim()
+                        val cleanDesc = stripHtml(rawDescription).trim()
+                        val resolvedImg = imageUrl.ifBlank { extractImgSrc(rawDescription) }
                         if (cleanTitle.isNotBlank()) {
                             result.add(
                                 NewsArticle(
                                     id = "${source.name}_${cleanTitle.hashCode()}",
                                     title = cleanTitle.take(260),
-                                    summary = description.ifBlank { cleanTitle }.take(500),
-                                    link = link.trim(),
+                                    summary = cleanDesc.ifBlank { cleanTitle }.take(700),
+                                    link = link.trim().takeIf { isSafeHttpsUrl(it) }.orEmpty(),
                                     source = source.name,
                                     language = source.language,
                                     category = source.defaultCategory,
-                                    publishedLabel = formatPubDate(pubDate)
+                                    publishedLabel = formatPubDate(pubDate),
+                                    author = author,
+                                    imageUrl = resolvedImg,
+                                    imageCredit = if (resolvedImg.isNotBlank()) "Image source: ${source.name}" else ""
                                 )
                             )
                         }
@@ -171,6 +203,16 @@ class NewsFeedRepository(
             eventType = parser.next()
         }
         return result
+    }
+
+    private fun isSafeHttpsUrl(raw: String): Boolean {
+        val clean = raw.trim()
+        return clean.startsWith("https://", ignoreCase = true)
+    }
+
+    private fun extractImgSrc(html: String): String {
+        val match = Regex("<img[^>]+src=[\"'](https://[^\"']+)[\"']", RegexOption.IGNORE_CASE).find(html)
+        return match?.groupValues?.getOrNull(1)?.trim().orEmpty()
     }
 
     private fun safeNextText(parser: XmlPullParser): String =
@@ -195,6 +237,6 @@ class NewsFeedRepository(
     private fun formatPubDate(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return "Today"
-        return trimmed.substringAfter(", ", trimmed).take(17)
+        return trimmed.substringAfter(", ", trimmed).take(22)
     }
 }

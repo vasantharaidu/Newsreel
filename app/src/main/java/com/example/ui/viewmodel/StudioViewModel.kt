@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AppReleaseInfo
+import com.example.data.AppUpdateService
 import com.example.data.AudioRecorderHelper
 import com.example.data.BackgroundMusicEngine
 import com.example.data.BackgroundPreset
@@ -34,6 +36,9 @@ import com.example.data.VoiceStatus
 import com.example.data.NewsTemplate
 import com.example.data.RetentionScorecard
 import com.example.data.ShortsLengthPreset
+import com.example.data.SyncAccountManager
+import com.example.data.SyncAccountState
+import com.example.data.VideoFormatMode
 import com.example.data.YouTubeChannelInfo
 import com.example.data.YouTubeFormat
 import com.example.data.YouTubeHookStyle
@@ -41,6 +46,7 @@ import com.example.data.YouTubeTrendEngine
 import com.example.data.YouTubeUploadResult
 import com.example.data.YouTubeUploadService
 import com.example.data.YouTubeVideoRenderer
+import androidx.credentials.CredentialManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -67,7 +73,9 @@ class StudioViewModel(
     private val copyrightService: CopyrightGuardService = CopyrightGuardService(),
     private val safePhotoService: CopyrightFreeImageService = CopyrightFreeImageService(),
     private val videoRenderer: YouTubeVideoRenderer = YouTubeVideoRenderer(appContext),
-    val youTubeUploadService: YouTubeUploadService = YouTubeUploadService()
+    val youTubeUploadService: YouTubeUploadService = YouTubeUploadService(),
+    private val appUpdateService: AppUpdateService = AppUpdateService(),
+    val syncAccountManager: SyncAccountManager = SyncAccountManager(appContext)
 ) : ViewModel() {
 
     private val audioHelper = AudioRecorderHelper(appContext)
@@ -199,6 +207,20 @@ class StudioViewModel(
     private val _lastYouTubeUpload = MutableStateFlow<YouTubeUploadResult?>(null)
     val lastYouTubeUpload: StateFlow<YouTubeUploadResult?> = _lastYouTubeUpload.asStateFlow()
 
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _updateReleaseInfo = MutableStateFlow<AppReleaseInfo?>(null)
+    val updateReleaseInfo: StateFlow<AppReleaseInfo?> = _updateReleaseInfo.asStateFlow()
+
+    private val _updateError = MutableStateFlow<String?>(null)
+    val updateError: StateFlow<String?> = _updateError.asStateFlow()
+
+    val syncAccountState: StateFlow<SyncAccountState> = syncAccountManager.state
+
     val isElevenLabsConfigured: Boolean
         get() = voiceService.isApiKeyConfigured(elevenLabsUserKey.value)
 
@@ -207,6 +229,8 @@ class StudioViewModel(
 
     init {
         refreshNews(NewsLanguage.BILINGUAL)
+        syncAccountManager.refreshState()
+        checkForAppUpdate(openDialogEvenIfUpToDate = false)
     }
 
     fun clearToast() {
@@ -294,8 +318,13 @@ class StudioViewModel(
         sourceUrl: String,
         category: String,
         outputLanguage: NewsLanguage,
-        targetSeconds: Int = ShortsLengthPreset.STANDARD_40.seconds,
+        targetSeconds: Int = ShortsLengthPreset.SHORT_60.seconds,
         hookStyle: YouTubeHookStyle = YouTubeHookStyle.AUTO,
+        formatMode: VideoFormatMode = VideoFormatMode.SHORT,
+        sourceAuthor: String = "",
+        sourcePublishedLabel: String = "",
+        sourceImageUrl: String = "",
+        sourceImageCredit: String = "",
         onCreated: (String) -> Unit
     ) {
         if (_isGeneratingScript.value) return
@@ -311,7 +340,10 @@ class StudioViewModel(
                         source = sourceName,
                         language = outputLanguage,
                         category = category,
-                        publishedLabel = "now"
+                        publishedLabel = sourcePublishedLabel.ifBlank { "Today" },
+                        author = sourceAuthor,
+                        imageUrl = sourceImageUrl,
+                        imageCredit = sourceImageCredit
                     )
                 )
                 val resolvedHook = if (hookStyle == YouTubeHookStyle.AUTO) insight.recommendedHook else hookStyle
@@ -323,7 +355,11 @@ class StudioViewModel(
                     outputLanguage = outputLanguage,
                     targetSeconds = targetSeconds,
                     hookStyle = resolvedHook,
-                    suggestedHashtags = insight.suggestedHashtags
+                    suggestedHashtags = insight.suggestedHashtags,
+                    formatMode = formatMode,
+                    sourceUrl = sourceUrl,
+                    sourcePublishedLabel = sourcePublishedLabel,
+                    sourceAuthor = sourceAuthor
                 )
                 aiResult.onSuccess { generated ->
                     val autoBadge = when (insight.recommendedTemplate) {
@@ -345,6 +381,12 @@ class StudioViewModel(
                         title = generated.title,
                         sourceHeadline = headline.take(280),
                         sourceUrl = sourceUrl.take(480),
+                        sourceName = sourceName.take(110),
+                        sourceAuthor = sourceAuthor.take(110),
+                        sourcePublishedLabel = sourcePublishedLabel.take(70),
+                        sourceImageUrl = sourceImageUrl.take(580),
+                        sourceImageCredit = sourceImageCredit.take(220),
+                        videoFormatMode = formatMode.code,
                         language = outputLanguage.name,
                         category = category.take(50),
                         hook = generated.hook,
@@ -368,7 +410,8 @@ class StudioViewModel(
                             viewerQuestion = generated.viewerQuestion,
                             viewerOptionA = generated.viewerOptionA,
                             viewerOptionB = generated.viewerOptionB,
-                            showViewerQuestion = generated.viewerQuestion.isNotBlank()
+                            showViewerQuestion = generated.viewerQuestion.isNotBlank(),
+                            showSourceCredit = sourceName.isNotBlank()
                         ),
                         audioDurationMs = generated.estimatedDurationMs,
                         thumbnailHook = generated.thumbnailHook,
@@ -376,10 +419,13 @@ class StudioViewModel(
                     )
                     repository.createShort(project).onSuccess { newId ->
                         _activeShortId.value = newId
-                        _toastMessage.value = "Trend Short ready (${resolvedHook.shortLabel} hook • ${insight.recommendedTemplate.label})"
+                        val modeLabel = if (formatMode == VideoFormatMode.FULL) "8m+ Full Video" else "1m+ Short"
+                        _toastMessage.value = "$modeLabel ready! Fetching live news photos…"
                         onCreated(newId)
+                        // Automatically fetch real copyright-free news photos for this story
+                        autoBuildRealPhotoSlideshow(project.copy(id = newId), project.editConfig)
                     }.onFailure { err ->
-                        _toastMessage.value = "Failed to save short: ${err.localizedMessage}"
+                        _toastMessage.value = "Failed to save project: ${err.localizedMessage}"
                     }
                 }.onFailure { err ->
                     _toastMessage.value = err.localizedMessage ?: "AI script generation failed."
@@ -433,7 +479,7 @@ class StudioViewModel(
         captions: List<CaptionSegment>
     ) {
         viewModelScope.launch {
-            val captionsMaps = captions.take(40).map { seg ->
+            val captionsMaps = captions.take(200).map { seg ->
                 mapOf(
                     "startMs" to seg.startMs.coerceAtLeast(0L),
                     "endMs" to seg.endMs.coerceAtLeast(seg.startMs + 200L),
@@ -441,13 +487,13 @@ class StudioViewModel(
                     "accentWord" to seg.accentWord.take(60)
                 )
             }
-            val duration = (captions.lastOrNull()?.endMs ?: 30_000L).coerceIn(5_000L, 180_000L)
+            val duration = (captions.lastOrNull()?.endMs ?: 60_000L).coerceIn(10_000L, 1_200_000L)
             repository.updateShort(
                 shortId = shortId,
                 updates = mapOf(
-                    "hook" to hook.take(500),
-                    "scriptBody" to scriptBody.take(4000),
-                    "cta" to cta.take(400),
+                    "hook" to hook.take(800),
+                    "scriptBody" to scriptBody.take(25_000),
+                    "cta" to cta.take(600),
                     "youtubeTitle" to youtubeTitle.take(120),
                     "thumbnailHook" to thumbnailHook.take(120),
                     "backgroundPreset" to preset.name,
@@ -1179,16 +1225,16 @@ class StudioViewModel(
             _isUploadingToYouTube.value = true
             _youTubeUploadProgress.value = 0.05f
             try {
-                // Find already rendered 9:16 MP4 or render fresh right now
+                val targetFmt = if (short.isFullVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
                 var mp4File = _recentBundles.value
-                    .firstOrNull { it.format == YouTubeFormat.SHORTS_9_16 && it.mp4File.exists() }
+                    .firstOrNull { it.format == targetFmt && it.mp4File.exists() }
                     ?.mp4File
 
                 if (mp4File == null) {
-                    _toastMessage.value = "Rendering 9:16 Short before upload…"
+                    _toastMessage.value = "Rendering ${targetFmt.ratioLabel} video before upload…"
                     val renderResult = videoRenderer.renderFormat(
                         short = short,
-                        format = YouTubeFormat.SHORTS_9_16,
+                        format = targetFmt,
                         channelHandle = channelHandle.value,
                         voiceoverFile = resolveShortAudioFile(short),
                         onProgress = { pct ->
@@ -1229,6 +1275,65 @@ class StudioViewModel(
             } finally {
                 _isUploadingToYouTube.value = false
             }
+        }
+    }
+
+    fun checkForAppUpdate(openDialogEvenIfUpToDate: Boolean = true) {
+        if (_isCheckingUpdate.value) return
+        viewModelScope.launch {
+            if (openDialogEvenIfUpToDate) _showUpdateDialog.value = true
+            _isCheckingUpdate.value = true
+            _updateError.value = null
+            appUpdateService.checkForUpdate().onSuccess { info ->
+                _updateReleaseInfo.value = info
+                if (info.hasUpdate) {
+                    _showUpdateDialog.value = true
+                }
+            }.onFailure { err ->
+                if (openDialogEvenIfUpToDate) {
+                    _updateError.value = err.localizedMessage ?: "Unable to reach GitHub Releases."
+                }
+            }
+            _isCheckingUpdate.value = false
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun connectSeparateSyncAccount(activityContext: Context, credentialManager: CredentialManager) {
+        viewModelScope.launch {
+            syncAccountManager.connectSeparateSyncAccount(activityContext, credentialManager)
+                .onSuccess { email ->
+                    _toastMessage.value = "Data sync linked to $email"
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Could not link sync account."
+                    if (!msg.contains("cancelled", ignoreCase = true)) {
+                        _toastMessage.value = msg
+                    }
+                }
+        }
+    }
+
+    fun useSameGoogleAccountForSync() {
+        viewModelScope.launch {
+            syncAccountManager.useSameAsLoginAccount()
+            _toastMessage.value = "Data sync set to match your login account"
+        }
+    }
+
+    fun syncAllProjectsNow() {
+        viewModelScope.launch {
+            val currentShorts = (shortsState.value as? UiState.Success)?.data.orEmpty()
+            syncAccountManager.syncShortsToTarget(currentShorts)
+                .onSuccess { count ->
+                    _toastMessage.value = "Synced $count project(s) to ${syncAccountManager.state.value.activeSyncEmail}"
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Sync failed."
+                }
         }
     }
 

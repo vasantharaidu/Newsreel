@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
@@ -93,7 +95,9 @@ import com.example.data.MusicTrack
 import com.example.data.NewsTemplate
 import com.example.data.RenderedBundle
 import com.example.data.RetentionScorecard
+import com.example.BuildConfig
 import com.example.data.ShortProject
+import com.example.data.SyncAccountState
 import com.example.data.UiState
 import com.example.data.YouTubeChannelInfo
 import com.example.data.YouTubeFormat
@@ -142,6 +146,11 @@ fun ExportHubScreen(
     onDisconnectYouTube: () -> Unit,
     onUploadToYouTube: (ShortProject, String) -> Unit,
     onSaveChannelHandle: (String) -> Unit,
+    syncAccountState: SyncAccountState,
+    onConnectSeparateSyncAccount: () -> Unit,
+    onUseSameSyncAccount: () -> Unit,
+    onSyncAllProjectsNow: () -> Unit,
+    onCheckForUpdate: () -> Unit,
     onSignOut: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -189,6 +198,55 @@ fun ExportHubScreen(
                     modifier = Modifier.testTag("studio_settings_button")
                 ) {
                     Icon(Icons.Filled.Settings, contentDescription = "Channel settings", tint = InkPrimary)
+                }
+            }
+        }
+
+        item {
+            DualGoogleSyncCard(
+                syncState = syncAccountState,
+                onConnectDifferent = onConnectSeparateSyncAccount,
+                onUseSameAsLogin = onUseSameSyncAccount,
+                onSyncNow = onSyncAllProjectsNow
+            )
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App Updates • v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkPrimary
+                        )
+                        Text(
+                            text = "Check GitHub Releases for latest NewsReel Studio build",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = onCheckForUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = CaptionAmber, contentColor = Color(0xFF0B0E14)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("export_check_update_button")
+                    ) {
+                        Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Check")
+                    }
                 }
             }
         }
@@ -270,6 +328,14 @@ fun ExportHubScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (activeShort.localVoiceoverReady) StudioGreen else CaptionAmber
                                 )
+                                if (activeShort.sourceName.isNotBlank()) {
+                                    Text(
+                                        text = "Source: ${activeShort.sourceName}${if (activeShort.sourcePublishedLabel.isNotBlank()) " • ${activeShort.sourcePublishedLabel}" else ""}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VoiceCyan,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                             IconButton(onClick = { copyMetadata(activeShort) }) {
                                 Icon(Icons.Filled.ContentCopy, contentDescription = "Copy YouTube metadata", tint = VoiceCyan)
@@ -501,6 +567,10 @@ fun ExportHubScreen(
                 showSettings = false
             },
             onImportBrandLogo = onImportBrandLogo,
+            onCheckForUpdate = {
+                showSettings = false
+                onCheckForUpdate()
+            },
             onSignOut = {
                 showSettings = false
                 onSignOut()
@@ -511,10 +581,132 @@ fun ExportHubScreen(
 }
 
 @Composable
+private fun DualGoogleSyncCard(
+    syncState: SyncAccountState,
+    onConnectDifferent: () -> Unit,
+    onUseSameAsLogin: () -> Unit,
+    onSyncNow: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.Sync, contentDescription = "Google account data sync", tint = VoiceCyan)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Google Account Data Sync",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = if (syncState.isSeparateAccount) {
+                            "Using a different Google account for cloud backup"
+                        } else {
+                            "Synced with your login account (or pick a separate account)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (syncState.isSeparateAccount) CaptionAmber else StudioGreen
+                    )
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Login Account: ${syncState.loginEmail.ifBlank { "Signed in" }}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = InkPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Data Sync Account: ${syncState.activeSyncEmail.ifBlank { syncState.loginEmail.ifBlank { "Same as login" } }}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VoiceCyan,
+                        maxLines = 1
+                    )
+                    if (syncState.lastSyncLabel.isNotBlank()) {
+                        Text(
+                            text = "Last sync: ${syncState.lastSyncLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioGreen
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onConnectDifferent,
+                    enabled = !syncState.isSyncing,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("link_different_sync_account_button")
+                ) {
+                    Text(if (syncState.isSeparateAccount) "Change Sync Acct" else "Different Account", maxLines = 1)
+                }
+                if (syncState.isSeparateAccount) {
+                    OutlinedButton(
+                        onClick = onUseSameAsLogin,
+                        enabled = !syncState.isSyncing,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("use_same_sync_account_button")
+                    ) {
+                        Text("Use Same", maxLines = 1)
+                    }
+                }
+            }
+
+            Button(
+                onClick = onSyncNow,
+                enabled = !syncState.isSyncing,
+                colors = ButtonDefaults.buttonColors(containerColor = VoiceCyan, contentColor = Color(0xFF04141A)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("sync_all_projects_now_button")
+            ) {
+                if (syncState.isSyncing) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFF04141A), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Syncing Projects…")
+                } else {
+                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sync All Projects Now")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BrandKitSettingsDialog(
     brandKit: BrandKitDefaults,
     onSaveBrandKit: (BrandKitDefaults) -> Unit,
     onImportBrandLogo: (Uri, (String) -> Unit) -> Unit,
+    onCheckForUpdate: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -694,6 +886,18 @@ private fun BrandKitSettingsDialog(
                 ) {
                     Text("Auto-apply to new Shorts", style = MaterialTheme.typography.bodyMedium, color = InkPrimary)
                     Switch(checked = autoApply, onCheckedChange = { autoApply = it })
+                }
+
+                OutlinedButton(
+                    onClick = onCheckForUpdate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_check_update_button")
+                ) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = CaptionAmber)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Check for App Updates (v${BuildConfig.VERSION_NAME})")
                 }
 
                 OutlinedButton(

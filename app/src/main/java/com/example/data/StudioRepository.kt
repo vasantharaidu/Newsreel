@@ -228,7 +228,7 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid).collection("shorts").document()
             docPath = docRef.path
 
-            val captionsMaps = short.captions.take(40).map { seg ->
+            val captionsMaps = short.captions.take(200).map { seg ->
                 mapOf(
                     "startMs" to seg.startMs.coerceAtLeast(0L),
                     "endMs" to seg.endMs.coerceAtLeast(seg.startMs + 100L),
@@ -239,16 +239,22 @@ class StudioRepository(
 
             val payload = mutableMapOf<String, Any?>(
                 "userId" to uid,
-                "title" to short.title.trim().take(140).ifBlank { "Untitled News Short" },
+                "title" to short.title.trim().take(140).ifBlank { "Untitled News Video" },
                 "sourceHeadline" to short.sourceHeadline.trim().take(300).ifBlank { "News Update" },
                 "sourceUrl" to short.sourceUrl.trim().take(500).takeIf { it.isNotBlank() },
+                "sourceName" to short.sourceName.trim().take(120).takeIf { it.isNotBlank() },
+                "sourceAuthor" to short.sourceAuthor.trim().take(120).takeIf { it.isNotBlank() },
+                "sourcePublishedLabel" to short.sourcePublishedLabel.trim().take(80).takeIf { it.isNotBlank() },
+                "sourceImageUrl" to short.sourceImageUrl.trim().take(600).takeIf { it.startsWith("https://") },
+                "sourceImageCredit" to short.sourceImageCredit.trim().take(240).takeIf { it.isNotBlank() },
+                "videoFormatMode" to if (short.videoFormatMode == "FULL") "FULL" else "SHORT",
                 "language" to short.languageEnum.name,
                 "category" to short.category.trim().take(60).ifBlank { "Breaking" },
-                "hook" to short.hook.trim().take(500),
-                "scriptBody" to short.scriptBody.trim().take(4000).ifBlank { short.sourceHeadline.take(300) },
-                "cta" to short.cta.trim().take(400),
+                "hook" to short.hook.trim().take(800),
+                "scriptBody" to short.scriptBody.trim().take(25_000).ifBlank { short.sourceHeadline.take(300) },
+                "cta" to short.cta.trim().take(600),
                 "youtubeTitle" to short.youtubeTitle.trim().take(120).ifBlank { short.title.take(120) },
-                "youtubeDescription" to short.youtubeDescription.trim().take(2000),
+                "youtubeDescription" to short.youtubeDescription.trim().take(4000),
                 "hashtags" to short.hashtags.take(15),
                 "backgroundPreset" to short.presetEnum.name,
                 "captions" to captionsMaps,
@@ -256,7 +262,7 @@ class StudioRepository(
                 "voiceProfileId" to short.voiceProfileId.takeIf { it.isNotBlank() },
                 "localVoiceoverReady" to short.localVoiceoverReady,
                 "audioFileName" to short.audioFileName.takeIf { it.isNotBlank() },
-                "audioDurationMs" to short.audioDurationMs.coerceIn(0L, 300_000L),
+                "audioDurationMs" to short.audioDurationMs.coerceIn(0L, 1_200_000L),
                 "thumbnailHook" to short.thumbnailHook.take(120).takeIf { it.isNotBlank() },
                 "status" to short.statusEnum.name,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -394,7 +400,7 @@ class StudioRepository(
                 "formatKey" to record.formatEnum.name,
                 "width" to record.width.coerceIn(240L, 3840L),
                 "height" to record.height.coerceIn(240L, 3840L),
-                "durationMs" to record.durationMs.coerceIn(0L, 300_000L),
+                "durationMs" to record.durationMs.coerceIn(0L, 1_200_000L),
                 "fileName" to record.fileName.take(200),
                 "srtFileName" to record.srtFileName.take(200).takeIf { it.isNotBlank() },
                 "vttFileName" to record.vttFileName.take(200).takeIf { it.isNotBlank() },

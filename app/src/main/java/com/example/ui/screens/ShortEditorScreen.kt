@@ -24,7 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AspectRatio
@@ -162,13 +165,34 @@ fun ShortEditorScreen(
     }
 
     var studioMode by remember { mutableStateOf(StudioMode.QUICK) }
-    var previewFormat by remember { mutableStateOf(YouTubeFormat.SHORTS_9_16) }
+    var previewFormat by remember(activeShort.id) {
+        mutableStateOf(if (activeShort.isFullVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16)
+    }
     var isPlaying by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0.0f) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var timelineZoom by remember { mutableFloatStateOf(1.0f) }
 
-    var editConfig by remember(activeShort.id, activeShort.editConfig) { mutableStateOf(activeShort.editConfig) }
+    var editConfig by remember(activeShort.id) { mutableStateOf(activeShort.editConfig) }
+    var lastSyncedConfig by remember(activeShort.id) { mutableStateOf(activeShort.editConfig) }
+    var hasLocalPendingConfig by remember(activeShort.id) { mutableStateOf(false) }
+
+    LaunchedEffect(activeShort.id, activeShort.editConfig) {
+        if (!hasLocalPendingConfig && activeShort.editConfig != editConfig) {
+            editConfig = activeShort.editConfig
+            lastSyncedConfig = activeShort.editConfig
+        }
+    }
+
+    LaunchedEffect(activeShort.id, editConfig, hasLocalPendingConfig) {
+        if (hasLocalPendingConfig && editConfig != lastSyncedConfig) {
+            delay(350L)
+            lastSyncedConfig = editConfig
+            hasLocalPendingConfig = false
+            onUpdateEditConfig(activeShort.id, editConfig)
+        }
+    }
+
     var hook by remember(activeShort.id) { mutableStateOf(activeShort.hook) }
     var scriptBody by remember(activeShort.id) { mutableStateOf(activeShort.scriptBody) }
     var cta by remember(activeShort.id) { mutableStateOf(activeShort.cta) }
@@ -185,12 +209,18 @@ fun ShortEditorScreen(
         redoStack = emptyList()
     }
 
-    fun applyConfig(next: VideoEditConfig, recordUndo: Boolean = true) {
+    fun applyConfig(next: VideoEditConfig, recordUndo: Boolean = true, immediateSync: Boolean = true) {
         if (recordUndo && next != editConfig) {
             pushUndoSnapshot()
         }
         editConfig = next
-        onUpdateEditConfig(activeShort.id, next)
+        if (immediateSync) {
+            hasLocalPendingConfig = false
+            lastSyncedConfig = next
+            onUpdateEditConfig(activeShort.id, next)
+        } else {
+            hasLocalPendingConfig = true
+        }
     }
 
     fun applyCaptions(next: List<CaptionSegment>, recordUndo: Boolean = true) {
@@ -206,6 +236,8 @@ fun ShortEditorScreen(
         redoStack = redoStack + EditorSnapshot(editConfig, captions)
         undoStack = undoStack.dropLast(1)
         editConfig = last.config
+        lastSyncedConfig = last.config
+        hasLocalPendingConfig = false
         captions = last.captions
         onUpdateEditConfig(activeShort.id, last.config)
         onSaveContent(activeShort.id, hook, scriptBody, cta, youtubeTitle, thumbnailHook, preset, last.captions)
@@ -216,6 +248,8 @@ fun ShortEditorScreen(
         undoStack = undoStack + EditorSnapshot(editConfig, captions)
         redoStack = redoStack.dropLast(1)
         editConfig = next.config
+        lastSyncedConfig = next.config
+        hasLocalPendingConfig = false
         captions = next.captions
         onUpdateEditConfig(activeShort.id, next.config)
         onSaveContent(activeShort.id, hook, scriptBody, cta, youtubeTitle, thumbnailHook, preset, next.captions)
@@ -325,9 +359,9 @@ fun ShortEditorScreen(
 
     LaunchedEffect(isPlaying, activeShort.id, editConfig.playbackSpeed) {
         while (isPlaying) {
-            val step = (0.012f * editConfig.playbackSpeed.toFloat()).coerceIn(0.005f, 0.03f)
+            val step = (0.015f * editConfig.playbackSpeed.toFloat()).coerceIn(0.006f, 0.036f)
             progress = (progress + step) % 1.0f
-            delay(80L)
+            delay(120L)
         }
     }
 
@@ -463,6 +497,64 @@ fun ShortEditorScreen(
                         color = VoiceCyan,
                         modifier = Modifier.padding(end = 6.dp)
                     )
+                }
+            }
+        }
+
+        item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${if (activeShort.isFullVideo) "FULL VIDEO (8m+)" else "SHORT (1m+)"} • ${activeShort.wordCount} words • ${activeShort.estimatedMinutesLabel}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CaptionAmber
+                        )
+                        val srcLabel = activeShort.sourceName.ifBlank { "Custom News Desk" }
+                        val authorPart = if (activeShort.sourceAuthor.isNotBlank()) " • By ${activeShort.sourceAuthor}" else ""
+                        val timePart = if (activeShort.sourcePublishedLabel.isNotBlank()) " • ${activeShort.sourcePublishedLabel}" else ""
+                        Text(
+                            text = "Source: $srcLabel$authorPart$timePart",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkPrimary,
+                            maxLines = 2
+                        )
+                        if (activeShort.sourceImageCredit.isNotBlank()) {
+                            Text(
+                                text = "Image credit: ${activeShort.sourceImageCredit}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VoiceCyan,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (activeShort.sourceUrl.startsWith("https://")) {
+                        IconButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeShort.sourceUrl)))
+                                }
+                            },
+                            modifier = Modifier.testTag("editor_open_source_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Read original article",
+                                tint = VoiceCyan
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -912,6 +1004,78 @@ fun ShortEditorScreen(
                                         )
                                     }
                                 }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Pro Color Grade & Polish", style = MaterialTheme.typography.titleMedium, color = CaptionAmber)
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            applyConfig(
+                                                editConfig.copy(
+                                                    brightnessAdjust = 0.0,
+                                                    contrastAdjust = 1.0,
+                                                    saturationAdjust = 1.0,
+                                                    overlayOpacity = 0.85
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                }
+                                Text(
+                                    text = "Brightness: ${String.format("%+.0f%%", editConfig.brightnessAdjust * 100)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = InkPrimary
+                                )
+                                Slider(
+                                    value = editConfig.brightnessAdjust.toFloat().coerceIn(-0.4f, 0.4f),
+                                    onValueChange = { applyConfig(editConfig.copy(brightnessAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = -0.4f..0.4f
+                                )
+                                Text(
+                                    text = "Contrast: ${String.format("%.2fx", editConfig.contrastAdjust)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = InkPrimary
+                                )
+                                Slider(
+                                    value = editConfig.contrastAdjust.toFloat().coerceIn(0.6f, 1.5f),
+                                    onValueChange = { applyConfig(editConfig.copy(contrastAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = 0.6f..1.5f
+                                )
+                                Text(
+                                    text = "Saturation: ${String.format("%.2fx", editConfig.saturationAdjust)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = InkPrimary
+                                )
+                                Slider(
+                                    value = editConfig.saturationAdjust.toFloat().coerceIn(0.2f, 1.8f),
+                                    onValueChange = { applyConfig(editConfig.copy(saturationAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = 0.2f..1.8f
+                                )
+                                Text(
+                                    text = "Overlay Opacity: ${(editConfig.overlayOpacity * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = InkPrimary
+                                )
+                                Slider(
+                                    value = editConfig.overlayOpacity.toFloat().coerceIn(0.2f, 1f),
+                                    onValueChange = { applyConfig(editConfig.copy(overlayOpacity = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = 0.2f..1f
+                                )
+                                ToggleRow("Intro Bumper Animation", editConfig.introBumperEnabled) {
+                                    applyConfig(editConfig.copy(introBumperEnabled = it))
+                                }
+                                ToggleRow("Outro Subscribe Bumper", editConfig.outroBumperEnabled) {
+                                    applyConfig(editConfig.copy(outroBumperEnabled = it))
+                                }
+                                ToggleRow("Show News Source Credit Badge", editConfig.showSourceCredit) {
+                                    applyConfig(editConfig.copy(showSourceCredit = it))
+                                }
                             }
 
                             2 -> {
@@ -946,8 +1110,7 @@ fun ShortEditorScreen(
                                 )
                                 Slider(
                                     value = editConfig.captionScale.toFloat(),
-                                    onValueChange = { editConfig = editConfig.copy(captionScale = it.toDouble()) },
-                                    onValueChangeFinished = { onUpdateEditConfig(activeShort.id, editConfig) },
+                                    onValueChange = { applyConfig(editConfig.copy(captionScale = it.toDouble()), recordUndo = false, immediateSync = false) },
                                     valueRange = 0.8f..1.35f
                                 )
 
@@ -1013,8 +1176,7 @@ fun ShortEditorScreen(
                                 )
                                 Slider(
                                     value = editConfig.noiseGateLevel.toFloat(),
-                                    onValueChange = { editConfig = editConfig.copy(noiseGateLevel = it.toDouble()) },
-                                    onValueChangeFinished = { onUpdateEditConfig(activeShort.id, editConfig) },
+                                    onValueChange = { applyConfig(editConfig.copy(noiseGateLevel = it.toDouble()), recordUndo = false, immediateSync = false) },
                                     valueRange = 0f..0.8f
                                 )
 
@@ -1025,8 +1187,7 @@ fun ShortEditorScreen(
                                 )
                                 Slider(
                                     value = editConfig.voiceVolume.toFloat(),
-                                    onValueChange = { editConfig = editConfig.copy(voiceVolume = it.toDouble()) },
-                                    onValueChangeFinished = { onUpdateEditConfig(activeShort.id, editConfig) },
+                                    onValueChange = { applyConfig(editConfig.copy(voiceVolume = it.toDouble()), recordUndo = false, immediateSync = false) },
                                     valueRange = 0f..1f
                                 )
 
@@ -1037,8 +1198,7 @@ fun ShortEditorScreen(
                                 )
                                 Slider(
                                     value = editConfig.musicVolume.toFloat(),
-                                    onValueChange = { editConfig = editConfig.copy(musicVolume = it.toDouble()) },
-                                    onValueChangeFinished = { onUpdateEditConfig(activeShort.id, editConfig) },
+                                    onValueChange = { applyConfig(editConfig.copy(musicVolume = it.toDouble()), recordUndo = false, immediateSync = false) },
                                     valueRange = 0f..0.7f
                                 )
 

@@ -248,7 +248,14 @@ data class VideoEditConfig(
     val slideshowImagesCsv: String = "",
     val slideshowEnabled: Boolean = false,
     val brandLogoFileName: String = "",
-    val brandWatermarkEnabled: Boolean = true
+    val brandWatermarkEnabled: Boolean = true,
+    val brightnessAdjust: Double = 0.0,
+    val contrastAdjust: Double = 1.0,
+    val saturationAdjust: Double = 1.0,
+    val overlayOpacity: Double = 0.35,
+    val introBumperEnabled: Boolean = true,
+    val outroBumperEnabled: Boolean = true,
+    val showSourceCredit: Boolean = true
 ) {
     val layoutEnum: VideoLayoutStyle get() = VideoLayoutStyle.safeValueOf(layoutStyle)
     val templateEnum: NewsTemplate get() = NewsTemplate.safeValueOf(templatePreset)
@@ -297,7 +304,14 @@ data class VideoEditConfig(
         "slideshowImagesCsv" to slideshowImagesCsv.take(500),
         "slideshowEnabled" to slideshowEnabled,
         "brandLogoFileName" to brandLogoFileName.take(200),
-        "brandWatermarkEnabled" to brandWatermarkEnabled
+        "brandWatermarkEnabled" to brandWatermarkEnabled,
+        "brightnessAdjust" to brightnessAdjust.coerceIn(-0.4, 0.4),
+        "contrastAdjust" to contrastAdjust.coerceIn(0.6, 1.6),
+        "saturationAdjust" to saturationAdjust.coerceIn(0.0, 1.8),
+        "overlayOpacity" to overlayOpacity.coerceIn(0.0, 0.85),
+        "introBumperEnabled" to introBumperEnabled,
+        "outroBumperEnabled" to outroBumperEnabled,
+        "showSourceCredit" to showSourceCredit
     )
 }
 
@@ -333,6 +347,12 @@ data class ShortProject(
     val title: String = "",
     val sourceHeadline: String = "",
     val sourceUrl: String = "",
+    val sourceName: String = "",
+    val sourceAuthor: String = "",
+    val sourcePublishedLabel: String = "",
+    val sourceImageUrl: String = "",
+    val sourceImageCredit: String = "",
+    val videoFormatMode: String = "SHORT",
     val language: String = NewsLanguage.BILINGUAL.name,
     val category: String = "Breaking",
     val hook: String = "",
@@ -358,6 +378,17 @@ data class ShortProject(
     val statusEnum: ShortStatus get() = ShortStatus.safeValueOf(status)
     val fullNarrationScript: String
         get() = listOf(hook, scriptBody, cta).filter { it.isNotBlank() }.joinToString("\n\n")
+    val isFullVideo: Boolean
+        get() = videoFormatMode == "FULL"
+    val wordCount: Int
+        get() = fullNarrationScript.split(Regex("\\s+")).count { it.isNotBlank() }
+    val estimatedMinutesLabel: String
+        get() {
+            val sec = (audioDurationMs / 1000L).coerceAtLeast(1L)
+            val m = sec / 60L
+            val s = sec % 60L
+            return if (m > 0L) "${m}m ${s}s" else "${s}s"
+        }
 }
 
 @Keep
@@ -413,7 +444,10 @@ data class NewsArticle(
     val source: String,
     val language: NewsLanguage,
     val category: String,
-    val publishedLabel: String
+    val publishedLabel: String,
+    val author: String = "",
+    val imageUrl: String = "",
+    val imageCredit: String = ""
 )
 
 data class GeneratedShortScript(

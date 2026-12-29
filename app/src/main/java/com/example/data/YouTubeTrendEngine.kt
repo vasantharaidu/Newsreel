@@ -39,10 +39,30 @@ enum class YouTubeHookStyle(
     )
 }
 
-enum class ShortsLengthPreset(val seconds: Int, val label: String, val captionBeatSec: Double) {
-    FAST_28(28, "28s Viral", 2.6),
-    STANDARD_40(40, "40s News", 3.1),
-    DEEP_55(55, "55s Deep", 3.6)
+enum class VideoFormatMode(val code: String, val label: String, val minSeconds: Int, val minWords: Int) {
+    SHORT("SHORT", "Short (1m+)", 60, 140),
+    FULL("FULL", "Full Video (8m+)", 480, 1100)
+}
+
+enum class ShortsLengthPreset(
+    val seconds: Int,
+    val label: String,
+    val captionBeatSec: Double,
+    val mode: VideoFormatMode
+) {
+    SHORT_60(60, "1 min", 3.5, VideoFormatMode.SHORT),
+    SHORT_90(90, "1.5 min", 4.0, VideoFormatMode.SHORT),
+    SHORT_120(120, "2 min", 4.2, VideoFormatMode.SHORT),
+    SHORT_180(180, "3 min", 4.5, VideoFormatMode.SHORT),
+    FULL_480(480, "8 min", 6.0, VideoFormatMode.FULL),
+    FULL_600(600, "10 min", 6.5, VideoFormatMode.FULL),
+    FULL_720(720, "12 min", 7.0, VideoFormatMode.FULL),
+    FULL_900(900, "15 min", 7.5, VideoFormatMode.FULL);
+
+    companion object {
+        fun presetsFor(mode: VideoFormatMode): List<ShortsLengthPreset> =
+            entries.filter { it.mode == mode }
+    }
 }
 
 data class TrendInsight(
@@ -148,9 +168,9 @@ object YouTubeTrendEngine {
         }
 
         val recommendedLength = when {
-            finalScore >= 80 -> ShortsLengthPreset.FAST_28
-            "business" in cat || "tech" in cat -> ShortsLengthPreset.DEEP_55
-            else -> ShortsLengthPreset.STANDARD_40
+            finalScore >= 80 -> ShortsLengthPreset.SHORT_60
+            "business" in cat || "tech" in cat -> ShortsLengthPreset.SHORT_120
+            else -> ShortsLengthPreset.SHORT_90
         }
 
         val bestPostingSlot = bestPostingWindowFor(article.category, article.language)
@@ -244,11 +264,13 @@ object YouTubeTrendEngine {
             passed = pacingOk
         )
 
-        // 5. Duration Sweet Spot (20–58s)
-        val durOk = short.audioDurationMs in 18_000L..58_500L
+        // 5. Duration Target (Shorts >= 60s, Full Video >= 8 min)
+        val isFull = short.isFullVideo
+        val durOk = if (isFull) short.audioDurationMs >= 480_000L else short.audioDurationMs >= 60_000L
+        val targetDesc = if (isFull) "8+ min Full Video" else "1+ min Short"
         items += RetentionCheckItem(
-            label = "Shorts Duration (${(totalSec).roundToInt()}s)",
-            detail = if (durOk) "Inside the 20–58s replay sweet spot." else "Aim for 25–55s for highest average percentage viewed.",
+            label = "Duration (${short.estimatedMinutesLabel} • Target: $targetDesc)",
+            detail = if (durOk) "Meets your minimum $targetDesc length target." else "Expand script or pick a longer preset to reach $targetDesc.",
             passed = durOk
         )
 

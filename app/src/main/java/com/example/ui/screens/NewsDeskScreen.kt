@@ -19,7 +19,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.EditNote
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -65,8 +69,11 @@ import com.example.data.BackgroundPreset
 import com.example.data.NewsArticle
 import com.example.data.NewsLanguage
 import com.example.data.ShortsLengthPreset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import com.example.data.TrendInsight
 import com.example.data.UiState
+import com.example.data.VideoFormatMode
 import com.example.data.YouTubeHookStyle
 import com.example.data.YouTubeTrendEngine
 import com.example.ui.components.LiveSignalBadge
@@ -90,6 +97,7 @@ fun NewsDeskScreen(
     channelHandle: String,
     onLanguageChange: (NewsLanguage) -> Unit,
     onRefresh: () -> Unit,
+    onCheckForUpdate: () -> Unit = {},
     onGenerateShort: (
         headline: String,
         summary: String,
@@ -98,14 +106,20 @@ fun NewsDeskScreen(
         category: String,
         outputLanguage: NewsLanguage,
         targetSeconds: Int,
-        hookStyle: YouTubeHookStyle
+        hookStyle: YouTubeHookStyle,
+        formatMode: VideoFormatMode,
+        sourceAuthor: String,
+        sourcePublishedLabel: String,
+        sourceImageUrl: String,
+        sourceImageCredit: String
     ) -> Unit
 ) {
     var showCustomComposer by remember { mutableStateOf(false) }
     var targetOutputLang by remember { mutableStateOf(selectedLanguage) }
     var sortByTrend by remember { mutableStateOf(true) }
     var selectedHookStyle by remember { mutableStateOf(YouTubeHookStyle.AUTO) }
-    var selectedLength by remember { mutableStateOf(ShortsLengthPreset.FAST_28) }
+    var selectedMode by remember { mutableStateOf(VideoFormatMode.SHORT) }
+    var selectedLength by remember { mutableStateOf(ShortsLengthPreset.SHORT_60) }
     var selectedCategory by remember { mutableStateOf("All") }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -151,25 +165,37 @@ fun NewsDeskScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             LiveSignalBadge(label = "Live Desk")
-                            IconButton(
-                                onClick = onRefresh,
-                                modifier = Modifier.testTag("refresh_news_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Refresh live news",
-                                    tint = InkPrimary
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = onCheckForUpdate,
+                                    modifier = Modifier.testTag("check_update_banner_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SystemUpdate,
+                                        contentDescription = "Check for app updates",
+                                        tint = CaptionAmber
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onRefresh,
+                                    modifier = Modifier.testTag("refresh_news_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Refresh live news",
+                                        tint = InkPrimary
+                                    )
+                                }
                             }
                         }
                         Column {
                             Text(
-                                text = "TAMIL & ENGLISH\nNEWS TO SHORTS",
+                                text = "TAMIL & ENGLISH\nNEWS TO VIDEO",
                                 style = MaterialTheme.typography.headlineLarge,
                                 color = InkPrimary
                             )
                             Text(
-                                text = "$channelHandle • Tap any story to generate script, captions & video",
+                                text = "$channelHandle • 1m+ Shorts & 8m+ Full Videos with live source photos",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = InkPrimary.copy(alpha = 0.8f),
                                 maxLines = 1,
@@ -239,17 +265,37 @@ fun NewsDeskScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "YouTube Trend Formula",
+                                text = "Format & Duration (Min 1m Shorts • Min 8m Full Video)",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = CaptionAmber
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                VideoFormatMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = selectedMode == mode,
+                                        onClick = {
+                                            selectedMode = mode
+                                            selectedLength = ShortsLengthPreset.presetsFor(mode).first()
+                                        },
+                                        label = { Text(mode.label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = if (mode == VideoFormatMode.FULL) VoiceCyan else BroadcastRed,
+                                            selectedLabelColor = if (mode == VideoFormatMode.FULL) Color(0xFF04141A) else InkPrimary
+                                        ),
+                                        modifier = Modifier.testTag("format_mode_${mode.code.lowercase()}")
+                                    )
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                ShortsLengthPreset.entries.forEach { preset ->
+                                ShortsLengthPreset.presetsFor(selectedMode).forEach { preset ->
                                     FilterChip(
                                         selected = selectedLength == preset,
                                         onClick = { selectedLength = preset },
@@ -312,12 +358,16 @@ fun NewsDeskScreen(
                             )
                             Column {
                                 Text(
-                                    text = "AI Producer is writing your Short…",
+                                    text = if (selectedMode == VideoFormatMode.FULL) {
+                                        "AI Producer is writing your ${selectedLength.label} Full Video…"
+                                    } else {
+                                        "AI Producer is writing your ${selectedLength.label} Short…"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = InkPrimary
                                 )
                                 Text(
-                                    text = "Creating script, timed captions, hook & YouTube hashtags",
+                                    text = "Building full script, timed captions, source credit & live photos",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -397,11 +447,11 @@ fun NewsDeskScreen(
                                 NewsArticleCard(
                                     article = article,
                                     insight = insight,
+                                    selectedMode = selectedMode,
+                                    selectedLengthLabel = selectedLength.label,
                                     isGenerating = isGenerating,
                                     onCreateShort = {
-                                        val chosenLength = if (selectedHookStyle == YouTubeHookStyle.AUTO) {
-                                            insight.recommendedLength.seconds
-                                        } else selectedLength.seconds
+                                        val chosenLength = selectedLength.seconds.coerceAtLeast(selectedMode.minSeconds)
                                         onGenerateShort(
                                             article.title,
                                             article.summary,
@@ -410,7 +460,12 @@ fun NewsDeskScreen(
                                             article.category,
                                             targetOutputLang,
                                             chosenLength,
-                                            selectedHookStyle
+                                            selectedHookStyle,
+                                            selectedMode,
+                                            article.author,
+                                            article.publishedLabel,
+                                            article.imageUrl,
+                                            article.imageCredit
                                         )
                                     }
                                 )
@@ -516,8 +571,13 @@ fun NewsDeskScreen(
                                 "",
                                 category.trim().ifBlank { "Breaking" },
                                 outLang,
-                                selectedLength.seconds,
-                                selectedHookStyle
+                                selectedLength.seconds.coerceAtLeast(selectedMode.minSeconds),
+                                selectedHookStyle,
+                                selectedMode,
+                                "",
+                                "Just now",
+                                "",
+                                ""
                             )
                         }
                     },
@@ -529,7 +589,10 @@ fun NewsDeskScreen(
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Generate AI Short & Captions")
+                    Text(
+                        if (selectedMode == VideoFormatMode.FULL) "Generate ${selectedLength.label} Full Video"
+                        else "Generate ${selectedLength.label} Short"
+                    )
                 }
             }
         }
@@ -540,9 +603,12 @@ fun NewsDeskScreen(
 private fun NewsArticleCard(
     article: NewsArticle,
     insight: TrendInsight,
+    selectedMode: VideoFormatMode,
+    selectedLengthLabel: String,
     isGenerating: Boolean,
     onCreateShort: () -> Unit
 ) {
+    val context = LocalContext.current
     val langColor = if (article.language == NewsLanguage.TAMIL) CaptionAmber else VoiceCyan
     val trendColor = when (insight.tier) {
         "VIRAL" -> BroadcastRed
@@ -631,14 +697,37 @@ private fun NewsArticleCard(
                     "tech" in catLower || "ai" in catLower || "isro" in catLower -> BackgroundPreset.TECH
                     else -> BackgroundPreset.BREAKING
                 }
-                AsyncImage(
-                    model = presetDrawableRes(bgPreset),
-                    contentDescription = "${article.category} news image",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 66.dp, height = 84.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                )
+                val fallbackRes = presetDrawableRes(bgPreset)
+                val fallbackPainter = painterResource(fallbackRes)
+                val hasLiveImage = article.imageUrl.startsWith("https://")
+                Box(modifier = Modifier.size(width = 74.dp, height = 88.dp)) {
+                    AsyncImage(
+                        model = if (hasLiveImage) article.imageUrl else fallbackRes,
+                        contentDescription = "${article.source} news image",
+                        placeholder = fallbackPainter,
+                        error = fallbackPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    if (hasLiveImage) {
+                        Surface(
+                            color = Color(0xCC0B0E14),
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(4.dp)
+                        ) {
+                            Text(
+                                text = "LIVE PHOTO",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioGreen,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -662,6 +751,57 @@ private fun NewsArticleCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            // Verified Source Attribution Bar
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        val authorSuffix = if (article.author.isNotBlank()) " • By ${article.author}" else ""
+                        Text(
+                            text = "Source: ${article.source}$authorSuffix",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val creditPart = if (article.imageCredit.isNotBlank()) " • Photo: ${article.imageCredit}" else ""
+                        Text(
+                            text = "${article.publishedLabel} • ${article.category}$creditPart",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (article.link.startsWith("https://")) {
+                        IconButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.link)))
+                                }
+                            },
+                            modifier = Modifier.testTag("open_article_source_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Open original article source",
+                                tint = VoiceCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -715,7 +855,10 @@ private fun NewsArticleCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Make Short", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = if (selectedMode == VideoFormatMode.FULL) "Make $selectedLengthLabel" else "Make Short",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }

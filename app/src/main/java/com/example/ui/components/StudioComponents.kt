@@ -40,6 +40,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -354,7 +356,38 @@ fun VideoFramePreview(
             idx.coerceAtLeast(0) % slideshowFiles.size
         }
     }
-    val activeBgModel: Any = slideshowFiles.getOrNull(activeSceneIndex) ?: customBgFile ?: bgRes
+    val liveArticleUrl = short.sourceImageUrl.takeIf { it.startsWith("https://") }
+    val activeBgModel: Any = slideshowFiles.getOrNull(activeSceneIndex)
+        ?: customBgFile
+        ?: liveArticleUrl
+        ?: bgRes
+
+    val colorGradeFilter = androidx.compose.runtime.remember(
+        cfg.brightnessAdjust,
+        cfg.contrastAdjust,
+        cfg.saturationAdjust
+    ) {
+        val b = (cfg.brightnessAdjust.toFloat().coerceIn(-0.4f, 0.4f)) * 255f
+        val c = cfg.contrastAdjust.toFloat().coerceIn(0.6f, 1.5f)
+        val s = cfg.saturationAdjust.toFloat().coerceIn(0.2f, 1.8f)
+        val isNeutral = kotlin.math.abs(b) < 1f && kotlin.math.abs(c - 1f) < 0.02f && kotlin.math.abs(s - 1f) < 0.02f
+        if (isNeutral) null
+        else {
+            val satMatrix = ColorMatrix().apply { setToSaturation(s) }
+            val translate = (-0.5f * c + 0.5f) * 255f + b
+            val contrastMatrix = ColorMatrix(
+                floatArrayOf(
+                    c, 0f, 0f, 0f, translate,
+                    0f, c, 0f, 0f, translate,
+                    0f, 0f, c, 0f, translate,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            contrastMatrix.timesAssign(satMatrix)
+            ColorFilter.colorMatrix(contrastMatrix)
+        }
+    }
+    val overlayAlpha = cfg.overlayOpacity.toFloat().coerceIn(0.15f, 1f)
 
     Box(
         modifier = modifier
@@ -372,8 +405,9 @@ fun VideoFramePreview(
                 model = model,
                 contentDescription = "News video background preview",
                 placeholder = previewPainter,
-                error = previewPainter,
+                error = painterResource(bgRes),
                 contentScale = ContentScale.Crop,
+                colorFilter = colorGradeFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -398,9 +432,9 @@ fun VideoFramePreview(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.68f),
-                            Color.Black.copy(alpha = 0.35f),
-                            Color.Black.copy(alpha = 0.85f)
+                            Color.Black.copy(alpha = (0.68f * overlayAlpha).coerceIn(0.15f, 0.9f)),
+                            Color.Black.copy(alpha = (0.35f * overlayAlpha).coerceIn(0.08f, 0.7f)),
+                            Color.Black.copy(alpha = (0.85f * overlayAlpha).coerceIn(0.25f, 0.95f))
                         )
                     )
                 )
@@ -479,6 +513,47 @@ fun VideoFramePreview(
             }
         }
 
+        // Source Credit Badge (when enabled and present)
+        if (cfg.showSourceCredit && short.sourceName.isNotBlank()) {
+            Surface(
+                color = StudioObsidian.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(99.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 42.dp, start = 12.dp)
+            ) {
+                Text(
+                    text = "Source: ${short.sourceName.take(24)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkPrimary.copy(alpha = 0.9f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        // Intro / Outro Broadcast Bumper indicator during preview playback
+        val showIntroBumper = cfg.introBumperEnabled && previewProgress < 0.08f
+        val showOutroBumper = cfg.outroBumperEnabled && previewProgress > 0.90f
+        if (showIntroBumper || showOutroBumper) {
+            Surface(
+                color = Color(cfg.templateEnum.accentHex).copy(alpha = 0.92f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (cfg.showTickerBar) 36.dp else 14.dp)
+            ) {
+                Text(
+                    text = if (showIntroBumper) "INTRO • $channelHandle" else "OUTRO • SUBSCRIBE $channelHandle",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioObsidian,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+        }
+
         // Headline & Caption Layout
         Column(
             modifier = Modifier
@@ -524,7 +599,7 @@ fun VideoFramePreview(
                     .offset { IntOffset(0, captionOffsetY.roundToInt()) }
                     .alpha(captionAlpha)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(StudioSurface.copy(alpha = 0.84f))
+                    .background(StudioSurface.copy(alpha = (0.84f * overlayAlpha).coerceIn(0.25f, 0.95f)))
                     .border(1.5.dp, accent.copy(alpha = 0.82f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             }

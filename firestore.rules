@@ -39,21 +39,27 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.sourceHeadline is string && data.sourceHeadline.size() >= 1 && data.sourceHeadline.size() <= 300 &&
         (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 500)) &&
+        (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 120)) &&
+        (!('sourceAuthor' in data) || (data.sourceAuthor is string && data.sourceAuthor.size() <= 120)) &&
+        (!('sourcePublishedLabel' in data) || (data.sourcePublishedLabel is string && data.sourcePublishedLabel.size() <= 80)) &&
+        (!('sourceImageUrl' in data) || (data.sourceImageUrl is string && data.sourceImageUrl.size() <= 600)) &&
+        (!('sourceImageCredit' in data) || (data.sourceImageCredit is string && data.sourceImageCredit.size() <= 240)) &&
+        (!('videoFormatMode' in data) || (data.videoFormatMode in ['SHORT', 'FULL'])) &&
         isValidLanguage(data.language) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
-        data.hook is string && data.hook.size() <= 500 &&
-        data.scriptBody is string && data.scriptBody.size() >= 1 && data.scriptBody.size() <= 4000 &&
-        data.cta is string && data.cta.size() <= 400 &&
+        data.hook is string && data.hook.size() <= 800 &&
+        data.scriptBody is string && data.scriptBody.size() >= 1 && data.scriptBody.size() <= 25000 &&
+        data.cta is string && data.cta.size() <= 600 &&
         data.youtubeTitle is string && data.youtubeTitle.size() >= 1 && data.youtubeTitle.size() <= 120 &&
-        data.youtubeDescription is string && data.youtubeDescription.size() <= 2000 &&
+        data.youtubeDescription is string && data.youtubeDescription.size() <= 4000 &&
         data.hashtags is list && data.hashtags.size() <= 15 && (data.hashtags.size() == 0 || data.hashtags[0] is string) &&
         data.backgroundPreset in ['BREAKING', 'TECH', 'STUDIO', 'SPORTS', 'CINEMA', 'BUSINESS'] &&
-        data.captions is list && data.captions.size() <= 40 && (data.captions.size() == 0 || data.captions[0] is map) &&
-        (!('editConfig' in data) || (data.editConfig is map && data.editConfig.size() <= 40)) &&
+        data.captions is list && data.captions.size() <= 200 && (data.captions.size() == 0 || data.captions[0] is map) &&
+        (!('editConfig' in data) || (data.editConfig is map && data.editConfig.size() <= 55)) &&
         (!('voiceProfileId' in data) || (data.voiceProfileId is string && data.voiceProfileId.size() <= 128)) &&
         data.localVoiceoverReady is bool &&
         (!('audioFileName' in data) || (data.audioFileName is string && data.audioFileName.size() <= 200)) &&
-        data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 300000 &&
+        data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 1200000 &&
         (!('thumbnailHook' in data) || (data.thumbnailHook is string && data.thumbnailHook.size() <= 120)) &&
         data.status in ['DRAFT', 'SCRIPT_READY', 'VOICE_READY', 'EXPORTED'] &&
         isValidTimestamp(data.createdAt) &&
@@ -83,7 +89,7 @@ service cloud.firestore {
         data.formatKey in ['SHORTS_9_16', 'LANDSCAPE_16_9', 'SQUARE_1_1', 'PORTRAIT_4_5'] &&
         data.width is int && data.width >= 240 && data.width <= 3840 &&
         data.height is int && data.height >= 240 && data.height <= 3840 &&
-        data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 300000 &&
+        data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 1200000 &&
         data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
         (!('srtFileName' in data) || (data.srtFileName is string && data.srtFileName.size() <= 200)) &&
         (!('vttFileName' in data) || (data.vttFileName is string && data.vttFileName.size() <= 200)) &&
@@ -106,10 +112,11 @@ service cloud.firestore {
           'audioDurationMs', 'status', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'title', 'sourceHeadline', 'sourceUrl', 'language', 'category',
-          'hook', 'scriptBody', 'cta', 'youtubeTitle', 'youtubeDescription',
-          'hashtags', 'backgroundPreset', 'captions', 'editConfig', 'voiceProfileId',
-          'localVoiceoverReady', 'audioFileName', 'audioDurationMs',
+          'userId', 'title', 'sourceHeadline', 'sourceUrl', 'sourceName', 'sourceAuthor',
+          'sourcePublishedLabel', 'sourceImageUrl', 'sourceImageCredit', 'videoFormatMode',
+          'language', 'category', 'hook', 'scriptBody', 'cta', 'youtubeTitle',
+          'youtubeDescription', 'hashtags', 'backgroundPreset', 'captions', 'editConfig',
+          'voiceProfileId', 'localVoiceoverReady', 'audioFileName', 'audioDurationMs',
           'thumbnailHook', 'status', 'createdAt', 'updatedAt'
         ]) &&
         isValidShortProject(incoming(), userId);
@@ -120,10 +127,11 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'sourceHeadline', 'sourceUrl', 'language', 'category',
-          'hook', 'scriptBody', 'cta', 'youtubeTitle', 'youtubeDescription',
-          'hashtags', 'backgroundPreset', 'captions', 'editConfig', 'voiceProfileId',
-          'localVoiceoverReady', 'audioFileName', 'audioDurationMs',
+          'title', 'sourceHeadline', 'sourceUrl', 'sourceName', 'sourceAuthor',
+          'sourcePublishedLabel', 'sourceImageUrl', 'sourceImageCredit', 'videoFormatMode',
+          'language', 'category', 'hook', 'scriptBody', 'cta', 'youtubeTitle',
+          'youtubeDescription', 'hashtags', 'backgroundPreset', 'captions', 'editConfig',
+          'voiceProfileId', 'localVoiceoverReady', 'audioFileName', 'audioDurationMs',
           'thumbnailHook', 'status', 'updatedAt'
         ]);
 

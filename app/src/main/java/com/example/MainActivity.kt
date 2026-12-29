@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,7 +60,10 @@ import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.data.authStateFlow
 import com.example.data.configureAppCheck
+import com.example.data.findActivity
 import com.example.data.signOutUser
+import com.example.ui.components.AnimatedLauncherSplash
+import com.example.ui.components.InAppUpdateDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ExportHubScreen
 import com.example.ui.screens.NewsDeskScreen
@@ -107,11 +111,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NewsReelAppRoot() {
+    var showIntroSplash by rememberSaveable { mutableStateOf(true) }
     val auth = remember { Firebase.auth }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
-    if (user == null) {
+    if (showIntroSplash) {
+        AnimatedLauncherSplash(onFinished = { showIntroSplash = false })
+    } else if (user == null) {
         AuthScreen(onAuthSuccess = {})
     } else {
         key(user.uid) {
@@ -179,6 +186,11 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val isUploadingToYouTube by viewModel.isUploadingToYouTube.collectAsStateWithLifecycle()
     val youTubeUploadProgress by viewModel.youTubeUploadProgress.collectAsStateWithLifecycle()
     val lastYouTubeUpload by viewModel.lastYouTubeUpload.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val updateReleaseInfo by viewModel.updateReleaseInfo.collectAsStateWithLifecycle()
+    val updateError by viewModel.updateError.collectAsStateWithLifecycle()
+    val syncAccountState by viewModel.syncAccountState.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMessage) {
@@ -267,7 +279,8 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             channelHandle = channelHandle,
                             onLanguageChange = viewModel::setFeedLanguage,
                             onRefresh = { viewModel.refreshNews() },
-                            onGenerateShort = { headline, summary, sourceName, sourceUrl, category, outputLanguage, targetSeconds, hookStyle ->
+                            onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
+                            onGenerateShort = { headline, summary, sourceName, sourceUrl, category, outputLanguage, targetSeconds, hookStyle, formatMode, sourceAuthor, sourcePublishedLabel, sourceImageUrl, sourceImageCredit ->
                                 viewModel.generateShortFromArticle(
                                     headline = headline,
                                     summary = summary,
@@ -277,6 +290,11 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                                     outputLanguage = outputLanguage,
                                     targetSeconds = targetSeconds,
                                     hookStyle = hookStyle,
+                                    formatMode = formatMode,
+                                    sourceAuthor = sourceAuthor,
+                                    sourcePublishedLabel = sourcePublishedLabel,
+                                    sourceImageUrl = sourceImageUrl,
+                                    sourceImageCredit = sourceImageCredit,
                                     onCreated = { selectedTab = 1 }
                                 )
                             }
@@ -352,6 +370,18 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             onDisconnectYouTube = viewModel::disconnectYouTube,
                             onUploadToYouTube = viewModel::uploadShortToYouTube,
                             onSaveChannelHandle = viewModel::saveChannelHandle,
+                            syncAccountState = syncAccountState,
+                            onConnectSeparateSyncAccount = {
+                                val activity = context.findActivity()
+                                if (activity != null) {
+                                    viewModel.connectSeparateSyncAccount(activity, credentialManager)
+                                } else {
+                                    viewModel.showToast("Unable to launch Google account picker right now.")
+                                }
+                            },
+                            onUseSameSyncAccount = viewModel::useSameGoogleAccountForSync,
+                            onSyncAllProjectsNow = viewModel::syncAllProjectsNow,
+                            onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
                             onSignOut = {
                                 viewModel.stopAllAudio()
                                 signOutUser(credentialManager, scope)
@@ -361,6 +391,17 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                     }
                 }
             }
+        }
+
+        if (showUpdateDialog) {
+            InAppUpdateDialog(
+                isChecking = isCheckingUpdate,
+                releaseInfo = updateReleaseInfo,
+                errorMessage = updateError,
+                onCheckAgain = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
+                onDismiss = viewModel::dismissUpdateDialog,
+                onNotify = viewModel::showToast
+            )
         }
     }
 }
