@@ -239,6 +239,9 @@ class StudioViewModel(
     private val _lastYouTubeUpload = MutableStateFlow<YouTubeUploadResult?>(null)
     val lastYouTubeUpload: StateFlow<YouTubeUploadResult?> = _lastYouTubeUpload.asStateFlow()
 
+    private val _youTubeError = MutableStateFlow<String?>(null)
+    val youTubeError: StateFlow<String?> = _youTubeError.asStateFlow()
+
     private val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
@@ -1451,12 +1454,30 @@ class StudioViewModel(
         _toastMessage.value = "Switched to royalty-free studio track"
     }
 
-    fun onYouTubeAuthorized(accessToken: String) {
+    fun reportYouTubeAuthError(message: String, cause: Throwable? = null) {
+        _youTubeError.value = message
+        _toastMessage.value = message
+        if (cause != null) {
+            logAndSyncNonFatal(cause, "YouTube OAuth")
+        }
+    }
+
+    fun onYouTubeAuthorized(accessToken: String, hasReadonlyScope: Boolean = false) {
         if (accessToken.isBlank()) {
-            _toastMessage.value = "YouTube did not return an access token."
+            reportYouTubeAuthError("YouTube did not return an access token.")
             return
         }
         youTubeAccessToken = accessToken
+        _youTubeError.value = null
+        if (!hasReadonlyScope) {
+            _youTubeChannel.value = YouTubeChannelInfo(
+                channelId = "",
+                title = "Connected YouTube Account",
+                customHandle = ""
+            )
+            _toastMessage.value = "YouTube connected and ready to upload!"
+            return
+        }
         viewModelScope.launch {
             youTubeUploadService.fetchMyChannel(accessToken)
                 .onSuccess { info ->
@@ -1464,7 +1485,7 @@ class StudioViewModel(
                     _toastMessage.value = "Connected YouTube: ${info.title}"
                 }
                 .onFailure { err ->
-                    // Still allow upload attempts even if readonly channel fetch returns 403/empty
+                    // Still allow upload attempts if only readonly channel fetch failed
                     _youTubeChannel.value = YouTubeChannelInfo(
                         channelId = "",
                         title = "Connected YouTube Account",
@@ -1479,6 +1500,7 @@ class StudioViewModel(
         youTubeAccessToken = null
         _youTubeChannel.value = null
         _lastYouTubeUpload.value = null
+        _youTubeError.value = null
         _youTubeUploadProgress.value = 0f
         _toastMessage.value = "YouTube channel disconnected"
     }
@@ -1486,12 +1508,14 @@ class StudioViewModel(
     fun uploadShortToYouTube(short: ShortProject, privacyStatus: String = "private") {
         val token = youTubeAccessToken
         if (token.isNullOrBlank()) {
+            _youTubeError.value = "Connect your YouTube channel first."
             _toastMessage.value = "Connect your YouTube channel first."
             return
         }
         if (_isUploadingToYouTube.value) return
         viewModelScope.launch {
             _isUploadingToYouTube.value = true
+            _youTubeError.value = null
             _youTubeUploadProgress.value = 0.05f
             try {
                 val targetFmt = if (short.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
@@ -1511,7 +1535,10 @@ class StudioViewModel(
                         }
                     )
                     val bundle = renderResult.getOrElse { err ->
-                        _toastMessage.value = "Render failed: ${err.localizedMessage}"
+                        logAndSyncNonFatal(err, "Render Before YouTube Upload")
+                        val msg = "Render failed: ${err.localizedMessage}"
+                        _youTubeError.value = msg
+                        _toastMessage.value = msg
                         return@launch
                     }
                     _recentBundles.value = listOf(bundle) + _recentBundles.value.take(12)
@@ -1530,12 +1557,19 @@ class StudioViewModel(
                 )
                 uploadResult.onSuccess { res ->
                     _lastYouTubeUpload.value = res
+                    _youTubeError.value = null
                     _youTubeUploadProgress.value = 1f
                     repository.updateShort(short.id, mapOf("status" to ShortStatus.EXPORTED.name))
                     _toastMessage.value = "Uploaded to YouTube (${res.privacyStatus})!"
                 }.onFailure { err ->
                     val msg = err.localizedMessage ?: "Upload failed."
-                    if (msg.contains("expired", ignoreCase = true)) {
+                    _youTubeError.value = msg
+                    logAndSyncNonFatal(err, "YouTube Direct Upload")
+                    val apiErr = err as? com.example.data.YouTubeApiException
+                    val shouldResetToken = apiErr?.httpCode == 401 ||
+                        apiErr?.reason.equals("insufficientPermissions", ignoreCase = true) ||
+                        msg.contains("expired", ignoreCase = true)
+                    if (shouldResetToken) {
                         youTubeAccessToken = null
                         _youTubeChannel.value = null
                     }

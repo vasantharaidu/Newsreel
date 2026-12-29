@@ -6,6 +6,8 @@ import android.content.Context
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
@@ -45,7 +47,9 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -84,6 +88,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.data.AccessRequest
@@ -104,6 +113,8 @@ import com.example.data.UiState
 import com.example.data.YouTubeChannelInfo
 import com.example.data.YouTubeFormat
 import com.example.data.YouTubeTrendEngine
+import com.example.data.YOUTUBE_READONLY_SCOPE
+import com.example.data.YOUTUBE_UPLOAD_SCOPE
 import com.example.data.YouTubeUploadResult
 import com.example.data.YouTubeUploadService
 import com.example.data.YouTubeVideoRenderer
@@ -146,7 +157,9 @@ fun ExportHubScreen(
     isUploadingToYouTube: Boolean,
     youTubeUploadProgress: Float,
     lastYouTubeUpload: YouTubeUploadResult?,
-    onYouTubeAuthorized: (String) -> Unit,
+    youTubeError: String? = null,
+    onYouTubeAuthorized: (String, Boolean) -> Unit,
+    onYouTubeAuthError: (String, Throwable?) -> Unit = { _, _ -> },
     onDisconnectYouTube: () -> Unit,
     onUploadToYouTube: (ShortProject, String) -> Unit,
     onSaveChannelHandle: (String) -> Unit,
@@ -170,6 +183,7 @@ fun ExportHubScreen(
 ) {
     val context = LocalContext.current
     var showSettings by remember { mutableStateOf(false) }
+    var previewingMp4 by remember { mutableStateOf<Pair<String, java.io.File>?>(null) }
 
     fun shareFile(file: java.io.File, mime: String, chooserTitle: String) {
         try {
@@ -326,16 +340,53 @@ fun ExportHubScreen(
 
             // DIRECT YOUTUBE SHORTS UPLOAD (OAuth 2.0)
             item {
+                val latestMatchingMp4 = recentBundles
+                    .firstOrNull {
+                        val expected = if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
+                        it.format == expected && it.mp4File.exists()
+                    }?.mp4File ?: recentBundles.firstOrNull { it.mp4File.exists() }?.mp4File
+
                 DirectYouTubeUploadCard(
                     short = activeShort,
                     uploadService = youTubeUploadService,
                     connectedChannel = youTubeChannel,
                     isUploading = isUploadingToYouTube,
+                    isRenderingVideo = isExporting,
                     uploadProgress = youTubeUploadProgress,
                     lastUpload = lastYouTubeUpload,
+                    errorMessage = youTubeError,
+                    readyMp4File = latestMatchingMp4,
                     onAuthorized = onYouTubeAuthorized,
+                    onAuthError = onYouTubeAuthError,
                     onDisconnect = onDisconnectYouTube,
                     onUpload = { privacy -> onUploadToYouTube(activeShort, privacy) },
+                    onRenderVideoFirst = {
+                        val fmt = if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
+                        onExportFormats(activeShort, listOf(fmt))
+                    },
+                    onShareToYouTubeApp = { mp4 ->
+                        copyMetadata(activeShort)
+                        try {
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", mp4)
+                            val ytIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "video/mp4"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_TITLE, activeShort.youtubeTitle.ifBlank { activeShort.title })
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                setPackage("com.google.android.youtube")
+                            }
+                            runCatching {
+                                context.startActivity(ytIntent)
+                            }.onFailure {
+                                shareFile(mp4, "video/mp4", "Upload to YouTube")
+                            }
+                        } catch (e: Exception) {
+                            onNotify("Share failed: ${e.localizedMessage}")
+                        }
+                    },
+                    onPreviewVideo = { mp4 ->
+                        previewingMp4 = (activeShort.title.ifBlank { "Video Preview" }) to mp4
+                    },
                     onNotify = onNotify
                 )
             }
@@ -472,42 +523,100 @@ fun ExportHubScreen(
             }
         }
 
-        // RECENTLY RENDERED BUNDLES WITH SHARE BUTTONS
+        // RECENTLY RENDERED BUNDLES WITH IN-APP VIDEO PREVIEW + SHARE
         if (recentBundles.isNotEmpty()) {
             item {
                 StudioSectionHeader(
-                    title = "Rendered Bundles",
-                    subtitle = "Saved to Movies/NewsReelStudio & Downloads/NewsReelStudio"
+                    title = "Rendered Videos",
+                    subtitle = "MP4 saved to Movies/NewsReelStudio & Downloads/NewsReelStudio"
                 )
             }
             items(recentBundles, key = { it.mp4File.name }) { bundle ->
+                val sizeMb = bundle.mp4File.length() / (1024.0 * 1024.0)
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (bundle.mp4File.exists()) {
+                                previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
+                            } else {
+                                onNotify("Video file not found on disk. Please render again.")
+                            }
+                        }
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${bundle.format.displayName} (${bundle.format.ratioLabel})", style = MaterialTheme.typography.titleMedium, color = StudioGreen)
-                            Text(
-                                text = "${bundle.mp4File.name} • ${bundle.durationMs / 1000}s",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                        Row {
-                            IconButton(onClick = { shareFile(bundle.srtFile, "text/plain", "Share SRT Captions") }) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = "Share SRT captions", tint = CaptionAmber)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${bundle.format.displayName} (${bundle.format.ratioLabel})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = StudioGreen
+                                )
+                                Text(
+                                    text = "${String.format("%.1f", sizeMb)} MB MP4 • ${bundle.durationMs / 1000}s • ${bundle.width}×${bundle.height}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkPrimary,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = bundle.mp4File.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
                             }
-                            IconButton(onClick = { shareFile(bundle.mp4File, "video/mp4", "Share YouTube Video") }) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share MP4 video", tint = VoiceCyan)
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
+                                    },
+                                    modifier = Modifier.testTag("preview_mp4_${bundle.format.ratioLabel}")
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = "Watch MP4 video", tint = StudioGreen)
+                                }
+                                IconButton(onClick = { shareFile(bundle.mp4File, "video/mp4", "Share YouTube Video") }) {
+                                    Icon(Icons.Filled.Share, contentDescription = "Share MP4 video", tint = VoiceCyan)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = StudioGreen,
+                                    contentColor = Color(0xFF06150E)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Watch Video")
+                            }
+                            OutlinedButton(
+                                onClick = { shareFile(bundle.srtFile, "text/plain", "Share SRT Captions") },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = CaptionAmber)
+                                Spacer(Modifier.width(6.dp))
+                                Text("SRT", color = CaptionAmber)
                             }
                         }
                     }
@@ -596,6 +705,16 @@ fun ExportHubScreen(
                 )
             }
         }
+    }
+
+    previewingMp4?.let { (label, file) ->
+        RenderedVideoPreviewDialog(
+            title = label,
+            mp4File = file,
+            onShare = { shareFile(file, "video/mp4", "Upload to YouTube") },
+            onDismiss = { previewingMp4 = null },
+            onNotify = onNotify
+        )
     }
 
     if (showSettings) {
@@ -740,6 +859,125 @@ private fun DualGoogleSyncCard(
         }
     }
 }
+
+@Composable
+private fun RenderedVideoPreviewDialog(
+    title: String,
+    mp4File: java.io.File,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val sizeMb = mp4File.length() / (1024.0 * 1024.0)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkPrimary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${mp4File.name} • ${String.format("%.1f", sizeMb)} MB MP4",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioGreen,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_video_preview_button")
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close video preview", tint = InkPrimary)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 460.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                val controller = MediaController(ctx).also {
+                                    it.setAnchorView(this)
+                                }
+                                setMediaController(controller)
+                                setVideoPath(mp4File.absolutePath)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = false
+                                    start()
+                                }
+                                setOnErrorListener { _, what, extra ->
+                                    onNotify("Video preview error ($what/$extra). Try sharing the MP4 to Gallery.")
+                                    true
+                                }
+                            }
+                        },
+                        onRelease = { view ->
+                            runCatching { view.stopPlayback() }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onShare,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioGreen,
+                            contentColor = Color(0xFF06150E)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("preview_share_mp4_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share / Upload MP4")
+                    }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Done")
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 @Composable
 private fun BrandKitSettingsDialog(
@@ -988,15 +1226,43 @@ private fun DirectYouTubeUploadCard(
     uploadService: YouTubeUploadService,
     connectedChannel: YouTubeChannelInfo?,
     isUploading: Boolean,
+    isRenderingVideo: Boolean,
     uploadProgress: Float,
     lastUpload: YouTubeUploadResult?,
-    onAuthorized: (String) -> Unit,
+    errorMessage: String?,
+    readyMp4File: java.io.File?,
+    onAuthorized: (String, Boolean) -> Unit,
+    onAuthError: (String, Throwable?) -> Unit,
     onDisconnect: () -> Unit,
     onUpload: (String) -> Unit,
+    onRenderVideoFirst: () -> Unit,
+    onShareToYouTubeApp: (java.io.File) -> Unit,
+    onPreviewVideo: (java.io.File) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
     var privacyStatus by remember { mutableStateOf("private") }
+
+    fun handleAuthResult(
+        token: String?,
+        grantedScopes: List<String>
+    ) {
+        if (token.isNullOrBlank()) {
+            onAuthError("YouTube authorization returned no access token.", null)
+            return
+        }
+        val hasUpload = grantedScopes.isEmpty() ||
+            grantedScopes.any { it.equals(YOUTUBE_UPLOAD_SCOPE, ignoreCase = true) }
+        if (!hasUpload) {
+            onAuthError(
+                "YouTube upload permission was not granted. Tap Connect again and allow video uploads.",
+                null
+            )
+            return
+        }
+        val hasReadonly = grantedScopes.any { it.equals(YOUTUBE_READONLY_SCOPE, ignoreCase = true) }
+        onAuthorized(token, hasReadonly)
+    }
 
     val authLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -1005,14 +1271,10 @@ private fun DirectYouTubeUploadCard(
             try {
                 val authRes = uploadService.authorizationClient(context)
                     .getAuthorizationResultFromIntent(result.data)
-                val token = authRes.accessToken
-                if (!token.isNullOrBlank()) {
-                    onAuthorized(token)
-                } else {
-                    onNotify("YouTube authorization returned no token.")
-                }
+                handleAuthResult(authRes.accessToken, authRes.grantedScopes.orEmpty())
             } catch (e: Exception) {
-                onNotify("YouTube sign-in failed: ${e.localizedMessage}")
+                val msg = friendlyOAuthError(e)
+                onAuthError(msg, e)
             }
         } else {
             onNotify("YouTube authorization cancelled.")
@@ -1022,7 +1284,7 @@ private fun DirectYouTubeUploadCard(
     fun startYouTubeAuth() {
         val activity = context.findActivity()
         if (activity == null) {
-            onNotify("Unable to open YouTube sign-in right now.")
+            onAuthError("Unable to open YouTube sign-in right now.", null)
             return
         }
         val req = uploadService.buildAuthorizationRequest()
@@ -1033,16 +1295,12 @@ private fun DirectYouTubeUploadCard(
                 if (authResult.hasResolution() && pending != null) {
                     authLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                 } else {
-                    val token = authResult.accessToken
-                    if (!token.isNullOrBlank()) {
-                        onAuthorized(token)
-                    } else {
-                        onNotify("YouTube did not grant an access token.")
-                    }
+                    handleAuthResult(authResult.accessToken, authResult.grantedScopes.orEmpty())
                 }
             }
             .addOnFailureListener { err ->
-                onNotify("YouTube connection error: ${err.localizedMessage}")
+                val msg = friendlyOAuthError(err)
+                onAuthError(msg, err)
             }
     }
 
@@ -1228,7 +1486,102 @@ private fun DirectYouTubeUploadCard(
                     }
                 }
             }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = BroadcastRed.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkPrimary
+                        )
+                        if (errorMessage.contains("access denied", ignoreCase = true) ||
+                            errorMessage.contains("not enabled", ignoreCase = true) ||
+                            errorMessage.contains("Test User", ignoreCase = true) ||
+                            errorMessage.contains("permission", ignoreCase = true) ||
+                            errorMessage.contains("OAuth", ignoreCase = true)
+                        ) {
+                            Text(
+                                text = "Quick fix: Tap 'Enable YouTube API' below (project 522563862826) and click Enable, or use 'YouTube App' to post your rendered MP4 now.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CaptionAmber
+                            )
+                            TextButton(
+                                onClick = {
+                                    openUrl("https://console.developers.google.com/apis/api/youtube.googleapis.com/overview?project=522563862826")
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = VoiceCyan)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Enable YouTube API", color = VoiceCyan)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (readyMp4File != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onPreviewVideo(readyMp4File) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("preview_before_upload_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = StudioGreen)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Preview MP4")
+                    }
+                    OutlinedButton(
+                        onClick = { onShareToYouTubeApp(readyMp4File) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_to_youtube_app_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("YouTube App")
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onRenderVideoFirst,
+                    enabled = !isRenderingVideo && !isUploading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("render_preview_before_upload_button")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = VoiceCyan)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isRenderingVideo) "Rendering MP4…" else "Render MP4 to Preview Before Upload")
+                }
+            }
         }
+    }
+}
+
+private fun friendlyOAuthError(err: Throwable): String {
+    val raw = err.localizedMessage.orEmpty()
+    return when {
+        raw.contains("10:") || raw.contains("DEVELOPER_ERROR", ignoreCase = true) ->
+            "YouTube OAuth denied (SHA-1/package mismatch or YouTube Data API not configured in GCP project gen-lang-client-0094084672). Use 'Share to YouTube App' after rendering."
+        raw.contains("access_denied", ignoreCase = true) || raw.contains("12501") ->
+            "YouTube access denied. Make sure your Google account is listed as an OAuth Test User and allow the upload permission."
+        else -> "YouTube connection error: ${raw.ifBlank { err.javaClass.simpleName }}"
     }
 }
 

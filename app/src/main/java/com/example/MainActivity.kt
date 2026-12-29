@@ -268,6 +268,7 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val isUploadingToYouTube by viewModel.isUploadingToYouTube.collectAsStateWithLifecycle()
     val youTubeUploadProgress by viewModel.youTubeUploadProgress.collectAsStateWithLifecycle()
     val lastYouTubeUpload by viewModel.lastYouTubeUpload.collectAsStateWithLifecycle()
+    val youTubeError by viewModel.youTubeError.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val updateReleaseInfo by viewModel.updateReleaseInfo.collectAsStateWithLifecycle()
@@ -556,7 +557,9 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             isUploadingToYouTube = isUploadingToYouTube,
                             youTubeUploadProgress = youTubeUploadProgress,
                             lastYouTubeUpload = lastYouTubeUpload,
+                            youTubeError = youTubeError,
                             onYouTubeAuthorized = viewModel::onYouTubeAuthorized,
+                            onYouTubeAuthError = viewModel::reportYouTubeAuthError,
                             onDisconnectYouTube = viewModel::disconnectYouTube,
                             onUploadToYouTube = viewModel::uploadShortToYouTube,
                             onSaveChannelHandle = viewModel::saveChannelHandle,

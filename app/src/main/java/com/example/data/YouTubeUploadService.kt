@@ -31,20 +31,25 @@ data class YouTubeUploadResult(
     val privacyStatus: String
 )
 
+class YouTubeApiException(
+    val httpCode: Int,
+    val reason: String,
+    override val message: String
+) : IllegalStateException(message)
+
 /**
  * Direct YouTube Data API v3 client using Google Identity Services AuthorizationClient.
  * Access tokens are passed in memory only — never written to disk, DataStore, Firestore, or logs.
  */
 class YouTubeUploadService {
 
+    /**
+     * Requests only the minimal youtube.upload scope to avoid unnecessary sensitive-scope
+     * rejections or granular-consent mismatches on Google's OAuth screen.
+     */
     fun buildAuthorizationRequest(): AuthorizationRequest =
         AuthorizationRequest.builder()
-            .setRequestedScopes(
-                listOf(
-                    Scope(YOUTUBE_UPLOAD_SCOPE),
-                    Scope(YOUTUBE_READONLY_SCOPE)
-                )
-            )
+            .setRequestedScopes(listOf(Scope(YOUTUBE_UPLOAD_SCOPE)))
             .build()
 
     fun authorizationClient(context: Context) = Identity.getAuthorizationClient(context)
@@ -69,9 +74,7 @@ class YouTubeUploadService {
                     ?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if (code !in 200..299) {
                     Log.w(TAG, "fetchMyChannel HTTP $code")
-                    return@withContext Result.failure(
-                        IllegalStateException(parseYouTubeError(code, body))
-                    )
+                    return@withContext Result.failure(parseYouTubeException(code, body))
                 }
                 val items = JSONObject(body).optJSONArray("items")
                 val first = items?.optJSONObject(0)
@@ -199,9 +202,7 @@ class YouTubeUploadService {
             if (initCode !in 200..299) {
                 val errBody = initConn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 Log.w(TAG, "Resumable upload init HTTP $initCode")
-                return@withContext Result.failure(
-                    IllegalStateException(parseYouTubeError(initCode, errBody))
-                )
+                return@withContext Result.failure(parseYouTubeException(initCode, errBody))
             }
 
             val location = initConn.getHeaderField("Location").orEmpty()
@@ -247,9 +248,7 @@ class YouTubeUploadService {
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (uploadCode !in 200..299) {
                 Log.w(TAG, "MP4 upload HTTP $uploadCode")
-                return@withContext Result.failure(
-                    IllegalStateException(parseYouTubeError(uploadCode, uploadBody))
-                )
+                return@withContext Result.failure(parseYouTubeException(uploadCode, uploadBody))
             }
 
             val videoId = JSONObject(uploadBody).optString("id")
@@ -278,19 +277,43 @@ class YouTubeUploadService {
         }
     }
 
-    private fun parseYouTubeError(code: Int, raw: String): String {
-        val detail = try {
-            JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
+    private fun parseYouTubeException(code: Int, raw: String): YouTubeApiException {
+        var detail = ""
+        var reason = ""
+        try {
+            val errObj = JSONObject(raw).optJSONObject("error")
+            detail = errObj?.optString("message").orEmpty()
+            val errors = errObj?.optJSONArray("errors")
+            if (errors != null && errors.length() > 0) {
+                reason = errors.optJSONObject(0)?.optString("reason").orEmpty()
+            }
         } catch (_: Exception) {
-            ""
         }
-        return when {
-            code == 401 -> "YouTube session expired. Please reconnect your channel."
-            code == 403 && detail.contains("quota", ignoreCase = true) ->
-                "Daily YouTube API upload quota reached. Try again tomorrow or share the MP4 directly."
-            code == 403 -> "YouTube access denied (${detail.ifBlank { "check channel & API enablement" }})."
-            detail.isNotBlank() -> "YouTube error ($code): ${detail.take(140)}"
-            else -> "YouTube request failed (HTTP $code)."
+
+        val lowerReason = reason.lowercase()
+        val lowerDetail = detail.lowercase()
+        val userMessage = when {
+            code == 401 ->
+                "YouTube session expired. Please reconnect your channel."
+            lowerReason == "accessnotconfigured" || lowerDetail.contains("has not been used in project") || lowerDetail.contains("is disabled") ->
+                "YouTube Data API v3 is disabled for Google Cloud project 522563862826. Tap 'Enable YouTube API' below, or use 'YouTube App' to upload your MP4 directly."
+            lowerReason == "insufficientpermissions" || lowerDetail.contains("insufficient authentication scopes") ->
+                "YouTube upload permission was missing. Tap Connect again and allow video uploads."
+            lowerReason == "youtubesignuprequired" ->
+                "This Google account does not have a YouTube channel yet. Create a channel in the YouTube app first."
+            lowerReason == "uploadlimitexceeded" ->
+                "Your YouTube channel hit its daily upload limit. Try again in 24 hours."
+            lowerReason == "quotaexceeded" || (code == 403 && lowerDetail.contains("quota")) ->
+                "Daily YouTube API upload quota reached. Use 'Share to YouTube App' below or try tomorrow."
+            lowerReason == "accountdisabled" || lowerReason == "forbidden" ->
+                "YouTube denied access for this account/channel (${detail.ifBlank { reason.ifBlank { "check channel status & OAuth test users" } }})."
+            code == 403 ->
+                "YouTube access denied (${listOf(reason, detail).filter { it.isNotBlank() }.joinToString(": ").ifBlank { "enable YouTube Data API v3 & add your email as an OAuth Test User" }})."
+            detail.isNotBlank() ->
+                "YouTube error ($code${if (reason.isNotBlank()) " $reason" else ""}): ${detail.take(160)}"
+            else ->
+                "YouTube request failed (HTTP $code)."
         }
+        return YouTubeApiException(httpCode = code, reason = reason, message = userMessage)
     }
 }

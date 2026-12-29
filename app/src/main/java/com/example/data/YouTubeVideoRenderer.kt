@@ -142,6 +142,7 @@ class YouTubeVideoRenderer(private val context: Context) {
             }
 
             val mediaUri = saveToMediaStore(mp4File, format)
+            saveVideoToDownloads(mp4File)
             saveCaptionToDownloads(srtFile, "text/plain")
             saveCaptionToDownloads(vttFile, "text/vtt")
 
@@ -860,12 +861,13 @@ class YouTubeVideoRenderer(private val context: Context) {
     private fun String.containsTamilScript(): Boolean = any { it in '\u0B80'..'\u0BFF' }
 
     private fun saveToMediaStore(mp4File: File, format: YouTubeFormat): Uri? {
+        if (!mp4File.exists() || mp4File.length() < 1024L) return null
         return try {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, mp4File.name)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/NewsReelStudio/${format.fileSuffix}")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/NewsReelStudio")
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
             }
@@ -886,13 +888,36 @@ class YouTubeVideoRenderer(private val context: Context) {
         }
     }
 
+    private fun saveVideoToDownloads(mp4File: File) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (!mp4File.exists() || mp4File.length() < 1024L) return
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, mp4File.name)
+                put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/NewsReelStudio")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+            resolver.openOutputStream(uri)?.use { out ->
+                mp4File.inputStream().use { input -> input.copyTo(out) }
+            }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Downloads MP4 save skipped: ${e.message}")
+        }
+    }
+
     private fun saveCaptionToDownloads(file: File, mime: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         try {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, file.name)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/NewsReelStudio")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/NewsReelStudio/Captions")
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
             context.contentResolver.openOutputStream(uri)?.use { out ->
