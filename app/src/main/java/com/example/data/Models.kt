@@ -336,7 +336,9 @@ data class CaptionSegment(
     val startMs: Long = 0L,
     val endMs: Long = 3000L,
     val text: String = "",
-    val accentWord: String = ""
+    val accentWord: String = "",
+    val speaker: String = "",
+    val speakerColorHex: Long = 0L
 )
 
 @Keep

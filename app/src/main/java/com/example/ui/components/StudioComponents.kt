@@ -586,6 +586,41 @@ fun VideoFramePreview(
 
             Spacer(Modifier.height(8.dp))
 
+            val speakerLabel = activeSeg?.speaker?.trim().orEmpty()
+            val speakerColor = if (speakerLabel.isNotBlank() && (activeSeg?.speakerColorHex ?: 0L) != 0L) {
+                Color(activeSeg!!.speakerColorHex)
+            } else accent
+
+            if (speakerLabel.isNotBlank()) {
+                Surface(
+                    color = speakerColor.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, speakerColor.copy(alpha = 0.85f)),
+                    modifier = Modifier.padding(bottom = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(speakerColor)
+                        )
+                        Text(
+                            text = speakerLabel.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = speakerColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             val captionCardModifier = if (cfg.layoutEnum == VideoLayoutStyle.FULL_CINEMATIC) {
                 Modifier
                     .fillMaxWidth()
@@ -600,7 +635,7 @@ fun VideoFramePreview(
                     .alpha(captionAlpha)
                     .clip(RoundedCornerShape(14.dp))
                     .background(StudioSurface.copy(alpha = (0.84f * overlayAlpha).coerceIn(0.25f, 0.95f)))
-                    .border(1.5.dp, accent.copy(alpha = 0.82f), RoundedCornerShape(14.dp))
+                    .border(1.5.dp, speakerColor.copy(alpha = 0.82f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             }
 

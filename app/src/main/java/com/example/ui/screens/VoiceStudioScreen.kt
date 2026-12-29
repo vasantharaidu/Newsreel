@@ -59,7 +59,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.AutoVoiceRouter
+import com.example.data.BroadcastMixConfig
+import com.example.data.BroadcastMixResult
+import com.example.data.CharacterCastAssignment
+import com.example.data.ComedySkitPack
+import com.example.data.EngineAvailabilityStatus
+import com.example.data.NeuralVoiceOption
 import com.example.data.ShortProject
+import com.example.data.StitchedAudioResult
+import com.example.ui.components.AutoVoiceCastPanel
 import com.example.ui.components.LiveSignalBadge
 import com.example.ui.components.StudioAsyncBanner
 import com.example.ui.components.StudioEmptyState
@@ -93,6 +102,31 @@ fun VoiceStudioScreen(
     isRecording: Boolean,
     isGeneratingFreeTts: Boolean,
     amplitude: Float,
+    engineStatus: EngineAvailabilityStatus,
+    autoCastEnabled: Boolean,
+    voiceOverridesBySpeaker: Map<String, NeuralVoiceOption>,
+    customSkitText: String,
+    useCustomSkit: Boolean,
+    dialoguePace: Float,
+    turnPauseMs: Int,
+    mixConfig: BroadcastMixConfig,
+    isPreviewingVoiceId: String?,
+    isRenderingMaster: Boolean,
+    renderProgress: Float,
+    renderStatusText: String,
+    lastStitchedResult: StitchedAudioResult?,
+    lastMixResult: BroadcastMixResult?,
+    onToggleAutoCast: (Boolean) -> Unit,
+    onOverrideSpeakerVoice: (String, NeuralVoiceOption) -> Unit,
+    onPreviewCastVoice: (ShortProject, CharacterCastAssignment) -> Unit,
+    onUseCustomSkitChange: (Boolean) -> Unit,
+    onCustomSkitTextChange: (String) -> Unit,
+    onLoadSampleSkit: () -> Unit,
+    onApplyComedyPack: (ShortProject, ComedySkitPack) -> Unit,
+    onDialoguePaceChange: (Float) -> Unit,
+    onTurnPauseMsChange: (Int) -> Unit,
+    onMixConfigChange: (BroadcastMixConfig) -> Unit,
+    onRenderMasterBroadcast: (ShortProject) -> Unit,
     onGenerateFreeVoiceover: (ShortProject, Float, Float) -> Unit,
     onImportVoiceoverAudio: (String, Uri) -> Unit,
     onStartShortRecording: (String) -> Unit,
@@ -243,6 +277,62 @@ fun VoiceStudioScreen(
                     }
                 }
             }
+        }
+
+        // 0. NEURAL BROADCAST AUDIO, AUTO-CAST & SMART DUCKING MIXER
+        item {
+            val activeScript = if (useCustomSkit && customSkitText.isNotBlank()) {
+                customSkitText
+            } else {
+                activeShort.fullNarrationScript
+            }
+            val voiceAnalysis = remember(
+                activeScript,
+                activeShort.category,
+                voiceOverridesBySpeaker,
+                turnPauseMs
+            ) {
+                AutoVoiceRouter.analyzeScript(
+                    scriptText = activeScript,
+                    category = activeShort.category,
+                    overridesBySpeaker = voiceOverridesBySpeaker,
+                    defaultPauseMs = turnPauseMs
+                )
+            }
+            StudioSectionHeader(
+                title = "AI Broadcast Voice & Mixer",
+                subtitle = "Sarvam AI / ElevenLabs / Gemini TTS • Auto-casting • Auto-ducking & synced SRT"
+            )
+            Spacer(Modifier.height(10.dp))
+            AutoVoiceCastPanel(
+                category = activeShort.category,
+                engineStatus = engineStatus,
+                autoCastEnabled = autoCastEnabled,
+                analysis = voiceAnalysis,
+                customSkitText = customSkitText,
+                useCustomSkit = useCustomSkit,
+                dialoguePace = dialoguePace,
+                turnPauseMs = turnPauseMs,
+                mixConfig = mixConfig,
+                isPreviewingVoiceId = isPreviewingVoiceId,
+                isRenderingMaster = isRenderingMaster,
+                renderProgress = renderProgress,
+                renderStatusText = renderStatusText,
+                lastResult = lastStitchedResult,
+                lastMixResult = lastMixResult,
+                onToggleAutoCast = onToggleAutoCast,
+                onOverrideSpeakerVoice = onOverrideSpeakerVoice,
+                onPreviewVoice = { assignment -> onPreviewCastVoice(activeShort, assignment) },
+                onUseCustomSkitChange = onUseCustomSkitChange,
+                onCustomSkitTextChange = onCustomSkitTextChange,
+                onLoadSampleSkit = onLoadSampleSkit,
+                onApplyComedyPack = { pack -> onApplyComedyPack(activeShort, pack) },
+                onDialoguePaceChange = onDialoguePaceChange,
+                onTurnPauseMsChange = onTurnPauseMsChange,
+                onMixConfigChange = onMixConfigChange,
+                onRenderMasterBroadcast = { onRenderMasterBroadcast(activeShort) },
+                onNotify = onNotify
+            )
         }
 
         // 1. FREE BUILT-IN TAMIL & ENGLISH VOICEOVER

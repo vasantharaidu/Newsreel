@@ -229,12 +229,14 @@ class StudioRepository(
             docPath = docRef.path
 
             val captionsMaps = short.captions.take(200).map { seg ->
-                mapOf(
-                    "startMs" to seg.startMs.coerceAtLeast(0L),
-                    "endMs" to seg.endMs.coerceAtLeast(seg.startMs + 100L),
-                    "text" to seg.text.take(200),
-                    "accentWord" to seg.accentWord.take(60)
-                )
+                buildMap<String, Any> {
+                    put("startMs", seg.startMs.coerceAtLeast(0L))
+                    put("endMs", seg.endMs.coerceAtLeast(seg.startMs + 100L))
+                    put("text", seg.text.take(200))
+                    put("accentWord", seg.accentWord.take(60))
+                    if (seg.speaker.isNotBlank()) put("speaker", seg.speaker.take(32))
+                    if (seg.speakerColorHex != 0L) put("speakerColorHex", seg.speakerColorHex)
+                }
             }
 
             val payload = mutableMapOf<String, Any?>(

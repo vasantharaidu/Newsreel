@@ -191,6 +191,21 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val updateReleaseInfo by viewModel.updateReleaseInfo.collectAsStateWithLifecycle()
     val updateError by viewModel.updateError.collectAsStateWithLifecycle()
     val syncAccountState by viewModel.syncAccountState.collectAsStateWithLifecycle()
+    val autoCastEnabled by viewModel.autoCastEnabled.collectAsStateWithLifecycle()
+    val voiceOverridesBySpeaker by viewModel.voiceOverridesBySpeaker.collectAsStateWithLifecycle()
+    val customSkitText by viewModel.customSkitText.collectAsStateWithLifecycle()
+    val useCustomSkit by viewModel.useCustomSkit.collectAsStateWithLifecycle()
+    val dialoguePace by viewModel.dialoguePace.collectAsStateWithLifecycle()
+    val turnPauseMs by viewModel.turnPauseMs.collectAsStateWithLifecycle()
+    val broadcastMixConfig by viewModel.broadcastMixConfig.collectAsStateWithLifecycle()
+    val isPreviewingVoiceId by viewModel.isPreviewingVoiceId.collectAsStateWithLifecycle()
+    val isRenderingMasterBroadcast by viewModel.isRenderingMasterBroadcast.collectAsStateWithLifecycle()
+    val masterRenderProgress by viewModel.masterRenderProgress.collectAsStateWithLifecycle()
+    val masterRenderStatus by viewModel.masterRenderStatus.collectAsStateWithLifecycle()
+    val lastStitchedResult by viewModel.lastStitchedResult.collectAsStateWithLifecycle()
+    val lastBroadcastMixResult by viewModel.lastBroadcastMixResult.collectAsStateWithLifecycle()
+    val elevenLabsKey by viewModel.elevenLabsUserKey.collectAsStateWithLifecycle()
+    val voiceEngineStatus = remember(elevenLabsKey) { viewModel.getVoiceEngineStatus() }
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMessage) {
@@ -336,6 +351,31 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             isRecording = isRecording,
                             isGeneratingFreeTts = isGeneratingFreeTts,
                             amplitude = amplitude,
+                            engineStatus = voiceEngineStatus,
+                            autoCastEnabled = autoCastEnabled,
+                            voiceOverridesBySpeaker = voiceOverridesBySpeaker,
+                            customSkitText = customSkitText,
+                            useCustomSkit = useCustomSkit,
+                            dialoguePace = dialoguePace,
+                            turnPauseMs = turnPauseMs,
+                            mixConfig = broadcastMixConfig,
+                            isPreviewingVoiceId = isPreviewingVoiceId,
+                            isRenderingMaster = isRenderingMasterBroadcast,
+                            renderProgress = masterRenderProgress,
+                            renderStatusText = masterRenderStatus,
+                            lastStitchedResult = lastStitchedResult,
+                            lastMixResult = lastBroadcastMixResult,
+                            onToggleAutoCast = viewModel::toggleAutoCast,
+                            onOverrideSpeakerVoice = viewModel::overrideSpeakerVoice,
+                            onPreviewCastVoice = viewModel::previewCastVoice,
+                            onUseCustomSkitChange = viewModel::setUseCustomSkit,
+                            onCustomSkitTextChange = viewModel::updateCustomSkitText,
+                            onLoadSampleSkit = viewModel::loadSampleTeaShopSkit,
+                            onApplyComedyPack = viewModel::applyComedyPack,
+                            onDialoguePaceChange = viewModel::setDialoguePace,
+                            onTurnPauseMsChange = viewModel::setTurnPauseMs,
+                            onMixConfigChange = viewModel::updateBroadcastMixConfig,
+                            onRenderMasterBroadcast = viewModel::renderSmartBroadcastVoiceover,
                             onGenerateFreeVoiceover = viewModel::generateFreeOnDeviceVoiceover,
                             onImportVoiceoverAudio = viewModel::importVoiceoverAudioFromUri,
                             onStartShortRecording = viewModel::startVoiceRecording,

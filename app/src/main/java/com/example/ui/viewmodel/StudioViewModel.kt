@@ -8,17 +8,27 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppReleaseInfo
 import com.example.data.AppUpdateService
 import com.example.data.AudioRecorderHelper
+import com.example.data.AutoVoiceRouter
 import com.example.data.BackgroundMusicEngine
 import com.example.data.BackgroundPreset
 import com.example.data.BrandKitDefaults
+import com.example.data.BroadcastAudioMixer
+import com.example.data.BroadcastMixConfig
+import com.example.data.BroadcastMixResult
 import com.example.data.CaptionSegment
+import com.example.data.CharacterCastAssignment
+import com.example.data.ComedySkitPack
 import com.example.data.CopyrightFreeImageService
 import com.example.data.CopyrightGuardService
 import com.example.data.CopyrightReport
 import com.example.data.ElevenLabsVoiceItem
 import com.example.data.ElevenLabsVoiceService
+import com.example.data.EngineAvailabilityStatus
 import com.example.data.ExportRecord
 import com.example.data.MusicTrack
+import com.example.data.NeuralVoiceCatalog
+import com.example.data.NeuralVoiceEngine
+import com.example.data.NeuralVoiceOption
 import com.example.data.NewsArticle
 import com.example.data.NewsFeedRepository
 import com.example.data.NewsLanguage
@@ -27,6 +37,8 @@ import com.example.data.SafeRealPhoto
 import com.example.data.ShortProject
 import com.example.data.ShortStatus
 import com.example.data.ShortsAiService
+import com.example.data.SkitAudioStitcher
+import com.example.data.StitchedAudioResult
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.data.VideoEditConfig
@@ -81,6 +93,7 @@ class StudioViewModel(
 ) : ViewModel() {
 
     private val audioHelper = AudioRecorderHelper(appContext)
+    private val neuralVoiceEngine = NeuralVoiceEngine(appContext, audioHelper)
     private var ampJob: Job? = null
     private var musicPreviewJob: Job? = null
 
@@ -222,6 +235,49 @@ class StudioViewModel(
     val updateError: StateFlow<String?> = _updateError.asStateFlow()
 
     val syncAccountState: StateFlow<SyncAccountState> = syncAccountManager.state
+
+    // --- Neural Broadcast Voice, Auto-Casting & Smart Audio Mixing State ---
+    private val _autoCastEnabled = MutableStateFlow(true)
+    val autoCastEnabled: StateFlow<Boolean> = _autoCastEnabled.asStateFlow()
+
+    private val _voiceOverridesBySpeaker = MutableStateFlow<Map<String, NeuralVoiceOption>>(emptyMap())
+    val voiceOverridesBySpeaker: StateFlow<Map<String, NeuralVoiceOption>> = _voiceOverridesBySpeaker.asStateFlow()
+
+    private val _customSkitText = MutableStateFlow("")
+    val customSkitText: StateFlow<String> = _customSkitText.asStateFlow()
+
+    private val _useCustomSkit = MutableStateFlow(false)
+    val useCustomSkit: StateFlow<Boolean> = _useCustomSkit.asStateFlow()
+
+    private val _dialoguePace = MutableStateFlow(1.06f)
+    val dialoguePace: StateFlow<Float> = _dialoguePace.asStateFlow()
+
+    private val _turnPauseMs = MutableStateFlow(280)
+    val turnPauseMs: StateFlow<Int> = _turnPauseMs.asStateFlow()
+
+    private val _broadcastMixConfig = MutableStateFlow(BroadcastMixConfig())
+    val broadcastMixConfig: StateFlow<BroadcastMixConfig> = _broadcastMixConfig.asStateFlow()
+
+    private val _isPreviewingVoiceId = MutableStateFlow<String?>(null)
+    val isPreviewingVoiceId: StateFlow<String?> = _isPreviewingVoiceId.asStateFlow()
+
+    private val _isRenderingMasterBroadcast = MutableStateFlow(false)
+    val isRenderingMasterBroadcast: StateFlow<Boolean> = _isRenderingMasterBroadcast.asStateFlow()
+
+    private val _masterRenderProgress = MutableStateFlow(0f)
+    val masterRenderProgress: StateFlow<Float> = _masterRenderProgress.asStateFlow()
+
+    private val _masterRenderStatus = MutableStateFlow("")
+    val masterRenderStatus: StateFlow<String> = _masterRenderStatus.asStateFlow()
+
+    private val _lastStitchedResult = MutableStateFlow<StitchedAudioResult?>(null)
+    val lastStitchedResult: StateFlow<StitchedAudioResult?> = _lastStitchedResult.asStateFlow()
+
+    private val _lastBroadcastMixResult = MutableStateFlow<BroadcastMixResult?>(null)
+    val lastBroadcastMixResult: StateFlow<BroadcastMixResult?> = _lastBroadcastMixResult.asStateFlow()
+
+    fun getVoiceEngineStatus(): EngineAvailabilityStatus =
+        neuralVoiceEngine.checkAvailability(elevenLabsUserKey.value)
 
     val isElevenLabsConfigured: Boolean
         get() = voiceService.isApiKeyConfigured(elevenLabsUserKey.value)
@@ -585,12 +641,14 @@ class StudioViewModel(
     ) {
         viewModelScope.launch {
             val captionsMaps = captions.take(200).map { seg ->
-                mapOf(
-                    "startMs" to seg.startMs.coerceAtLeast(0L),
-                    "endMs" to seg.endMs.coerceAtLeast(seg.startMs + 200L),
-                    "text" to seg.text.take(200),
-                    "accentWord" to seg.accentWord.take(60)
-                )
+                buildMap<String, Any> {
+                    put("startMs", seg.startMs.coerceAtLeast(0L))
+                    put("endMs", seg.endMs.coerceAtLeast(seg.startMs + 200L))
+                    put("text", seg.text.take(200))
+                    put("accentWord", seg.accentWord.take(60))
+                    if (seg.speaker.isNotBlank()) put("speaker", seg.speaker.take(32))
+                    if (seg.speakerColorHex != 0L) put("speakerColorHex", seg.speakerColorHex)
+                }
             }
             val duration = (captions.lastOrNull()?.endMs ?: 60_000L).coerceIn(10_000L, 1_200_000L)
             repository.updateShort(
@@ -1439,6 +1497,223 @@ class StudioViewModel(
                 .onFailure { err ->
                     _toastMessage.value = err.localizedMessage ?: "Sync failed."
                 }
+        }
+    }
+
+    fun toggleAutoCast(enabled: Boolean) {
+        _autoCastEnabled.value = enabled
+        if (enabled) {
+            _voiceOverridesBySpeaker.value = emptyMap()
+            _toastMessage.value = "Auto-Voice routing enabled"
+        }
+    }
+
+    fun overrideSpeakerVoice(speakerKey: String, voice: NeuralVoiceOption) {
+        _voiceOverridesBySpeaker.value = _voiceOverridesBySpeaker.value + (speakerKey to voice)
+    }
+
+    fun setUseCustomSkit(use: Boolean) {
+        _useCustomSkit.value = use
+    }
+
+    fun updateCustomSkitText(text: String) {
+        _customSkitText.value = text
+    }
+
+    fun loadSampleTeaShopSkit() {
+        _customSkitText.value = NeuralVoiceCatalog.sampleTeaShopTanglishSkit
+        _useCustomSkit.value = true
+        _voiceOverridesBySpeaker.value = emptyMap()
+        _toastMessage.value = "Loaded Tea-Shop Tanglish skit (Master, Buyer 1, Buyer 2)"
+    }
+
+    fun applyComedyPack(short: ShortProject, pack: ComedySkitPack) {
+        _customSkitText.value = pack.script
+        _useCustomSkit.value = true
+        _voiceOverridesBySpeaker.value = emptyMap()
+        val nextCfg = short.editConfig.copy(
+            templatePreset = pack.template.name,
+            layoutStyle = pack.layoutStyle.name,
+            captionAccentColor = pack.accentColor.name,
+            badgeText = pack.badgeText,
+            musicTrack = pack.musicTrack.name,
+            karaokeCaptions = true,
+            showTickerBar = true
+        )
+        updateShortEditConfig(short.id, nextCfg)
+        _toastMessage.value = "Applied ${pack.title} pack — ${pack.copyrightSafeTip}"
+    }
+
+    fun setDialoguePace(pace: Float) {
+        _dialoguePace.value = pace.coerceIn(0.94f, 1.18f)
+    }
+
+    fun setTurnPauseMs(ms: Int) {
+        _turnPauseMs.value = ms.coerceIn(200, 450)
+    }
+
+    fun updateBroadcastMixConfig(config: BroadcastMixConfig) {
+        _broadcastMixConfig.value = config
+    }
+
+    fun previewCastVoice(short: ShortProject, assignment: CharacterCastAssignment) {
+        if (_isPreviewingVoiceId.value != null) return
+        viewModelScope.launch {
+            _isPreviewingVoiceId.value = assignment.assignedVoice.id
+            try {
+                val activeScript = if (_useCustomSkit.value && _customSkitText.value.isNotBlank()) {
+                    _customSkitText.value
+                } else {
+                    short.fullNarrationScript
+                }
+                val analysis = AutoVoiceRouter.analyzeScript(
+                    scriptText = activeScript,
+                    category = short.category,
+                    overridesBySpeaker = _voiceOverridesBySpeaker.value,
+                    defaultPauseMs = _turnPauseMs.value
+                )
+                val sampleLine = analysis.lines
+                    .firstOrNull { it.normalizedSpeakerKey == assignment.normalizedKey }
+                    ?.processedText
+                    .orEmpty()
+                    .take(110)
+
+                neuralVoiceEngine.synthesizePreviewClip(
+                    voice = assignment.assignedVoice,
+                    languageMix = analysis.languageMix,
+                    emotion = assignment.primaryEmotion,
+                    customSampleLine = sampleLine,
+                    userElevenLabsOverride = elevenLabsUserKey.value
+                ).onSuccess { clip ->
+                    playAudioFile(clip.wavFile)
+                    _toastMessage.value = "Preview: ${assignment.assignedVoice.displayName} (${clip.usedEngine.badge})"
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Preview failed."
+                }
+            } finally {
+                _isPreviewingVoiceId.value = null
+            }
+        }
+    }
+
+    fun renderSmartBroadcastVoiceover(short: ShortProject) {
+        if (_isRenderingMasterBroadcast.value) return
+        viewModelScope.launch {
+            _isRenderingMasterBroadcast.value = true
+            _masterRenderProgress.value = 0.05f
+            _masterRenderStatus.value = "Analyzing script & casting voices…"
+            val tempDir = File(appContext.filesDir, "audio/tmp_cast_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                val scriptToRender = if (_useCustomSkit.value && _customSkitText.value.isNotBlank()) {
+                    _customSkitText.value
+                } else {
+                    short.fullNarrationScript
+                }
+                val analysis = AutoVoiceRouter.analyzeScript(
+                    scriptText = scriptToRender,
+                    category = short.category,
+                    overridesBySpeaker = if (_autoCastEnabled.value) _voiceOverridesBySpeaker.value else _voiceOverridesBySpeaker.value,
+                    defaultPauseMs = _turnPauseMs.value
+                )
+                if (analysis.lines.isEmpty()) {
+                    _toastMessage.value = "Script is empty. Enter dialogue or generate news first."
+                    return@launch
+                }
+
+                val castByKey = analysis.characterCast.associateBy { it.normalizedKey }
+                val defaultAssignment = analysis.characterCast.first()
+                val clips = mutableListOf<SkitAudioStitcher.StitchInputClip>()
+                val usedEngines = mutableSetOf<String>()
+
+                analysis.lines.forEachIndexed { idx, line ->
+                    val assignment = castByKey[line.normalizedSpeakerKey] ?: defaultAssignment
+                    _masterRenderStatus.value = "Voicing ${line.speaker} (${idx + 1}/${analysis.lines.size})…"
+                    _masterRenderProgress.value = 0.08f + (0.62f * (idx.toFloat() / analysis.lines.size.coerceAtLeast(1)))
+                    val clipFile = File(tempDir, "line_${idx.toString().padStart(3, '0')}.wav")
+                    val res = neuralVoiceEngine.synthesizeLineToWav(
+                        text = line.ssmlText.ifBlank { line.processedText },
+                        voice = assignment.assignedVoice,
+                        languageMix = analysis.languageMix,
+                        emotion = line.emotionCue,
+                        speakingRate = (_dialoguePace.value * (assignment.speakingRate / 1.05f)).coerceIn(0.92f, 1.22f),
+                        outputFile = clipFile,
+                        userElevenLabsOverride = elevenLabsUserKey.value
+                    )
+                    val synth = res.getOrElse { err ->
+                        _toastMessage.value = "Voice synthesis failed on line ${idx + 1}: ${err.localizedMessage}"
+                        return@launch
+                    }
+                    usedEngines.add(synth.usedEngine.badge)
+                    clips.add(SkitAudioStitcher.StitchInputClip(line, assignment, synth.wavFile))
+                }
+
+                _masterRenderStatus.value = "Stitching & generating SRT/JSON timestamps…"
+                _masterRenderProgress.value = 0.74f
+                val audioDir = File(appContext.filesDir, "audio").apply { mkdirs() }
+                val rawMasterFile = File(audioDir, "cast_raw_${short.id}_${System.currentTimeMillis()}.wav")
+                val stitchRes = SkitAudioStitcher.stitchClipsWithTimestamps(
+                    clips = clips,
+                    outputMasterWav = rawMasterFile,
+                    pauseOverrideMs = _turnPauseMs.value,
+                    isMultiSpeaker = analysis.isMultiSpeaker,
+                    usedProviderSummary = usedEngines.joinToString(" + ")
+                )
+                val stitched = stitchRes.getOrElse { err ->
+                    _toastMessage.value = "Audio stitch failed: ${err.localizedMessage}"
+                    return@launch
+                }
+
+                _masterRenderStatus.value = "Applying auto-ducking, SFX & -14 LUFS master…"
+                _masterRenderProgress.value = 0.88f
+                val finalMasterFile = File(audioDir, "broadcast_master_${short.id}_${System.currentTimeMillis()}.wav")
+                val mixRes = BroadcastAudioMixer.mixBroadcastMaster(
+                    voiceWavFile = rawMasterFile,
+                    lineTimings = stitched.lineTimings,
+                    category = short.category,
+                    config = _broadcastMixConfig.value,
+                    outputWavFile = finalMasterFile
+                )
+                val mixed = mixRes.getOrNull()
+                val activeAudioFile = mixed?.mixedWavFile ?: rawMasterFile
+                val activeDurationMs = mixed?.durationMs ?: stitched.totalDurationMs
+
+                _lastStitchedResult.value = stitched.copy(
+                    masterWavPath = activeAudioFile.absolutePath,
+                    masterFileName = activeAudioFile.name,
+                    totalDurationMs = activeDurationMs
+                )
+                _lastBroadcastMixResult.value = mixed
+
+                val captionsMaps = stitched.captionSegments.take(200).map { seg ->
+                    buildMap<String, Any> {
+                        put("startMs", seg.startMs.coerceAtLeast(0L))
+                        put("endMs", seg.endMs.coerceAtLeast(seg.startMs + 200L))
+                        put("text", seg.text.take(200))
+                        put("accentWord", seg.accentWord.take(60))
+                        if (seg.speaker.isNotBlank()) put("speaker", seg.speaker.take(32))
+                        if (seg.speakerColorHex != 0L) put("speakerColorHex", seg.speakerColorHex)
+                    }
+                }
+
+                val updates = mutableMapOf<String, Any?>(
+                    "localVoiceoverReady" to true,
+                    "audioFileName" to activeAudioFile.name,
+                    "audioDurationMs" to activeDurationMs.coerceIn(1000L, 1_200_000L),
+                    "captions" to captionsMaps,
+                    "status" to ShortStatus.VOICE_READY.name
+                )
+                if (_useCustomSkit.value && _customSkitText.value.isNotBlank()) {
+                    updates["scriptBody"] = _customSkitText.value.take(25_000)
+                }
+
+                repository.updateShort(short.id, updates)
+                _masterRenderProgress.value = 1f
+                _toastMessage.value = "Broadcast master ready (${activeDurationMs / 1000}s) via ${usedEngines.joinToString("+")}!"
+            } finally {
+                runCatching { tempDir.deleteRecursively() }
+                _isRenderingMasterBroadcast.value = false
+                _masterRenderStatus.value = ""
+            }
         }
     }
 
