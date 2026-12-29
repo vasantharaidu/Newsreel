@@ -1,0 +1,6 @@
+{
+  "name": "NewsReel Studio",
+  "description": "Create Tamil and English news YouTube Shorts with AI scripts, timed captions, your own voiceover, and multi-format YouTube exports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
