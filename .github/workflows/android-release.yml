@@ -1,4 +1,4 @@
-name: Android Auto-Build & Release APK
+name: NewsReel Studio Auto-Build & Release APK
 
 on:
   push:
@@ -109,7 +109,7 @@ jobs:
             echo "::error::No APK found in app/build/outputs/apk/debug!"
             exit 1
           fi
-          APK_NAME="StudioMobile-${VERSION_TAG}.apk"
+          APK_NAME="NewsReel-Studio-${VERSION_TAG}.apk"
           mkdir -p dist
           cp "$APK_SRC" "dist/${APK_NAME}"
           SHA256=$(sha256sum "dist/${APK_NAME}" | awk '{print $1}')
@@ -130,7 +130,7 @@ jobs:
           mkdir -p dist
           LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           {
-            echo "## Studio Mobile ${VERSION_TAG}"
+            echo "## NewsReel Studio ${VERSION_TAG}"
             echo ""
             if [ -n "$RELEASE_NOTES" ]; then
               printf '%s\n\n' "$RELEASE_NOTES"
@@ -164,7 +164,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.apk.outputs.version_tag }}
-          name: "Studio Mobile ${{ steps.apk.outputs.version_tag }}"
+          name: "NewsReel Studio ${{ steps.apk.outputs.version_tag }}"
           body_path: dist/CHANGELOG.md
           files: ${{ steps.apk.outputs.apk_path }}
           make_latest: "true"
