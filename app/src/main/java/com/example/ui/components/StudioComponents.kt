@@ -587,8 +587,9 @@ fun VideoFramePreview(
             Spacer(Modifier.height(8.dp))
 
             val speakerLabel = activeSeg?.speaker?.trim().orEmpty()
-            val speakerColor = if (speakerLabel.isNotBlank() && (activeSeg?.speakerColorHex ?: 0L) != 0L) {
-                Color(activeSeg!!.speakerColorHex)
+            val speakerHex = activeSeg?.speakerColorHex ?: 0L
+            val speakerColor = if (speakerLabel.isNotBlank() && speakerHex != 0L) {
+                Color(speakerHex)
             } else accent
 
             if (speakerLabel.isNotBlank()) {

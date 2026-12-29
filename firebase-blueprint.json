@@ -73,20 +73,73 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "shortId", "formatKey", "width", "height", "durationMs", "fileName", "createdAt", "updatedAt"]
+    },
+    "CrashLogEntry": {
+      "title": "CrashLogEntry",
+      "description": "Captured fatal or non-fatal crash report with full stack trace and device diagnostics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "exceptionType": { "type": "string", "description": "Exception class name." },
+        "message": { "type": "string", "description": "Exception message." },
+        "stackTrace": { "type": "string", "description": "Full stack trace up to 10,000 chars." },
+        "threadName": { "type": "string", "description": "Thread where exception occurred." },
+        "isFatal": { "type": "boolean", "description": "Whether crash was uncaught/fatal." },
+        "appVersionName": { "type": "string", "description": "App version name." },
+        "appVersionCode": { "type": "integer", "description": "App version code." },
+        "deviceManufacturer": { "type": "string", "description": "Device manufacturer." },
+        "deviceModel": { "type": "string", "description": "Device model." },
+        "androidRelease": { "type": "string", "description": "Android OS release version." },
+        "sdkInt": { "type": "integer", "description": "Android API level." },
+        "supportedAbis": { "type": "string", "description": "Supported CPU ABIs." },
+        "lastScreen": { "type": "string", "description": "Last active screen breadcrumb." },
+        "lastAction": { "type": "string", "description": "Last user action breadcrumb." },
+        "occurredAtMs": { "type": "integer", "description": "Client epoch timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "exceptionType", "message", "stackTrace", "threadName", "isFatal", "appVersionName", "appVersionCode", "deviceManufacturer", "deviceModel", "androidRelease", "sdkInt", "supportedAbis", "lastScreen", "lastAction", "occurredAtMs", "createdAt", "updatedAt"]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "User access request gated by owner admin approval before entering NewsReel Studio.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Requester Firebase Auth UID (matches document ID)." },
+        "email": { "type": "string", "description": "Requester verified Google email." },
+        "displayName": { "type": "string", "description": "Requester display name." },
+        "photoUrl": { "type": "string", "description": "Optional HTTPS profile photo URL." },
+        "note": { "type": "string", "description": "Optional access request note from user." },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "reviewedBy": { "type": "string", "description": "Optional admin email who reviewed the request." },
+        "adminNote": { "type": "string", "description": "Optional admin review note." },
+        "requestedAtMs": { "type": "integer", "description": "Client epoch ms when request was submitted." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "email", "displayName", "note", "status", "requestedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}/shorts/{shortId}": {
       "schema": { "$ref": "#/entities/ShortProject" },
-      "description": "User-owned YouTube Shorts news projects."
+      "description": "Approved user-owned YouTube Shorts news projects."
     },
     "/users/{userId}/voice_profiles/{profileId}": {
       "schema": { "$ref": "#/entities/VoiceProfile" },
-      "description": "User-owned personal and cloned AI voice profiles."
+      "description": "Approved user-owned personal and cloned AI voice profiles."
     },
     "/users/{userId}/exports/{exportId}": {
       "schema": { "$ref": "#/entities/ExportRecord" },
-      "description": "User-owned rendered YouTube format export logs."
+      "description": "Approved user-owned rendered YouTube format export logs."
+    },
+    "/users/{userId}/crash_logs/{crashId}": {
+      "schema": { "$ref": "#/entities/CrashLogEntry" },
+      "description": "User-owned crash diagnostics readable by owner or admin."
+    },
+    "/access_requests/{userId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Owner-gated app access approval records managed by admin vasantharaidu@gmail.com."
     }
   }
 }

@@ -14,6 +14,21 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'vasantharaidu@gmail.com';
+    }
+
+    function isApprovedUser(userId) {
+      return isAdmin() || (
+        isOwner(userId) &&
+        exists(/databases/$(database)/documents/access_requests/$(userId)) &&
+        get(/databases/$(database)/documents/access_requests/$(userId)).data.status == 'APPROVED'
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -100,10 +115,10 @@ service cloud.firestore {
     }
 
     match /users/{userId}/shorts/{shortId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(shortId);
+      allow list: if isApprovedUser(userId);
+      allow get: if isApprovedUser(userId) && isValidId(shortId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if isApprovedUser(userId) &&
         isValidId(shortId) &&
         incoming().keys().hasAll([
           'userId', 'title', 'sourceHeadline', 'language', 'category',
@@ -121,7 +136,7 @@ service cloud.firestore {
         ]) &&
         isValidShortProject(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      allow update: if isApprovedUser(userId) &&
         isValidId(shortId) &&
         isValidShortProject(incoming(), userId) &&
         incoming().userId == existing().userId &&
@@ -135,14 +150,14 @@ service cloud.firestore {
           'thumbnailHook', 'status', 'updatedAt'
         ]);
 
-      allow delete: if isOwner(userId) && isValidId(shortId);
+      allow delete: if isApprovedUser(userId) && isValidId(shortId);
     }
 
     match /users/{userId}/voice_profiles/{profileId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(profileId);
+      allow list: if isApprovedUser(userId);
+      allow get: if isApprovedUser(userId) && isValidId(profileId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if isApprovedUser(userId) &&
         isValidId(profileId) &&
         incoming().keys().hasAll([
           'userId', 'displayName', 'provider', 'preferredLanguage',
@@ -157,7 +172,7 @@ service cloud.firestore {
         ]) &&
         isValidVoiceProfile(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      allow update: if isApprovedUser(userId) &&
         isValidId(profileId) &&
         isValidVoiceProfile(incoming(), userId) &&
         incoming().userId == existing().userId &&
@@ -169,14 +184,14 @@ service cloud.firestore {
           'status', 'updatedAt'
         ]);
 
-      allow delete: if isOwner(userId) && isValidId(profileId);
+      allow delete: if isApprovedUser(userId) && isValidId(profileId);
     }
 
     match /users/{userId}/exports/{exportId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(exportId);
+      allow list: if isApprovedUser(userId);
+      allow get: if isApprovedUser(userId) && isValidId(exportId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if isApprovedUser(userId) &&
         isValidId(exportId) &&
         incoming().keys().hasAll([
           'userId', 'shortId', 'formatKey', 'width', 'height',
@@ -190,7 +205,7 @@ service cloud.firestore {
         isValidExportRecord(incoming(), userId) &&
         exists(/databases/$(database)/documents/users/$(userId)/shorts/$(incoming().shortId));
 
-      allow update: if isOwner(userId) &&
+      allow update: if isApprovedUser(userId) &&
         isValidId(exportId) &&
         isValidExportRecord(incoming(), userId) &&
         incoming().userId == existing().userId &&
@@ -200,7 +215,109 @@ service cloud.firestore {
           'srtFileName', 'vttFileName', 'mediaStoreUri', 'fileSizeBytes', 'updatedAt'
         ]);
 
-      allow delete: if isOwner(userId) && isValidId(exportId);
+      allow delete: if isApprovedUser(userId) && isValidId(exportId);
+    }
+
+    function isValidCrashLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.exceptionType is string && data.exceptionType.size() >= 1 && data.exceptionType.size() <= 180 &&
+        data.message is string && data.message.size() <= 1000 &&
+        data.stackTrace is string && data.stackTrace.size() <= 10500 &&
+        data.threadName is string && data.threadName.size() <= 100 &&
+        data.isFatal is bool &&
+        data.appVersionName is string && data.appVersionName.size() <= 40 &&
+        data.appVersionCode is int && data.appVersionCode >= 0 &&
+        data.deviceManufacturer is string && data.deviceManufacturer.size() <= 80 &&
+        data.deviceModel is string && data.deviceModel.size() <= 100 &&
+        data.androidRelease is string && data.androidRelease.size() <= 40 &&
+        data.sdkInt is int && data.sdkInt >= 1 && data.sdkInt <= 100 &&
+        data.supportedAbis is string && data.supportedAbis.size() <= 160 &&
+        data.lastScreen is string && data.lastScreen.size() <= 80 &&
+        data.lastAction is string && data.lastAction.size() <= 120 &&
+        data.occurredAtMs is int && data.occurredAtMs >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId}/crash_logs/{crashId} {
+      allow list: if isOwner(userId) || isAdmin();
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(crashId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(crashId) &&
+        incoming().keys().hasAll([
+          'userId', 'exceptionType', 'message', 'stackTrace', 'threadName',
+          'isFatal', 'appVersionName', 'appVersionCode', 'deviceManufacturer',
+          'deviceModel', 'androidRelease', 'sdkInt', 'supportedAbis',
+          'lastScreen', 'lastAction', 'occurredAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'exceptionType', 'message', 'stackTrace', 'threadName',
+          'isFatal', 'appVersionName', 'appVersionCode', 'deviceManufacturer',
+          'deviceModel', 'androidRelease', 'sdkInt', 'supportedAbis',
+          'lastScreen', 'lastAction', 'occurredAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCrashLog(incoming(), userId);
+
+      allow update: if false;
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(crashId);
+    }
+
+    function isValidAccessRequest(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.note is string && data.note.size() <= 300 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 160)) &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+        data.requestedAtMs is int && data.requestedAtMs >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /access_requests/{userId} {
+      allow list: if isAdmin();
+      allow get: if isOwner(userId) || isAdmin();
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'email', 'displayName', 'note', 'status',
+          'requestedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'email', 'displayName', 'photoUrl', 'note', 'status',
+          'requestedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidAccessRequest(incoming(), userId) &&
+        incoming().status == 'PENDING' &&
+        incoming().email.lower() == request.auth.token.email.lower();
+
+      allow update: if isValidId(userId) &&
+        isValidAccessRequest(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reviewedBy', 'adminNote', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            existing().status != 'APPROVED' &&
+            incoming().status == 'PENDING' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoUrl', 'note', 'status', 'requestedAtMs', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() || isOwner(userId);
     }
   }
 }

@@ -86,10 +86,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import com.example.data.AccessRequest
 import com.example.data.AutomationExportHelper
 import com.example.data.BrandKitDefaults
 import com.example.data.CaptionAccentColor
 import com.example.data.CopyrightReport
+import com.example.data.CrashLogEntry
 import com.example.data.ExportRecord
 import com.example.data.MusicTrack
 import com.example.data.NewsTemplate
@@ -106,6 +108,8 @@ import com.example.data.YouTubeUploadResult
 import com.example.data.YouTubeUploadService
 import com.example.data.YouTubeVideoRenderer
 import com.example.data.findActivity
+import com.example.ui.components.AccessApprovalAdminCard
+import com.example.ui.components.CrashDiagnosticsCard
 import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.theme.BroadcastRed
@@ -151,6 +155,16 @@ fun ExportHubScreen(
     onUseSameSyncAccount: () -> Unit,
     onSyncAllProjectsNow: () -> Unit,
     onCheckForUpdate: () -> Unit,
+    crashLogs: List<CrashLogEntry> = emptyList(),
+    pendingCrashCount: Int = 0,
+    isUploadingCrashes: Boolean = false,
+    onUploadPendingCrashes: () -> Unit = {},
+    onClearCrashLogs: () -> Unit = {},
+    isAdminUser: Boolean = false,
+    accessRequests: List<AccessRequest> = emptyList(),
+    onApproveAccessRequest: (AccessRequest) -> Unit = {},
+    onRejectAccessRequest: (AccessRequest) -> Unit = {},
+    onDeleteAccessRequest: (AccessRequest) -> Unit = {},
     onSignOut: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -202,6 +216,17 @@ fun ExportHubScreen(
             }
         }
 
+        if (isAdminUser) {
+            item {
+                AccessApprovalAdminCard(
+                    requests = accessRequests,
+                    onApprove = onApproveAccessRequest,
+                    onReject = onRejectAccessRequest,
+                    onDelete = onDeleteAccessRequest
+                )
+            }
+        }
+
         item {
             DualGoogleSyncCard(
                 syncState = syncAccountState,
@@ -249,6 +274,21 @@ fun ExportHubScreen(
                     }
                 }
             }
+        }
+
+        item {
+            CrashDiagnosticsCard(
+                crashLogs = crashLogs,
+                pendingCount = pendingCrashCount,
+                isUploading = isUploadingCrashes,
+                onUploadNow = onUploadPendingCrashes,
+                onCopyLog = { entry ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Crash Report", entry.toShareableReport()))
+                    onNotify("Copied full crash report")
+                },
+                onClearAll = onClearCrashLogs
+            )
         }
 
         // PRE-PUBLISH COPYRIGHT & ORIGINALITY SHIELD + YOUTUBE TREND SCORECARD

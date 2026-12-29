@@ -23,6 +23,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -56,6 +58,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.AccessApprovalRepository
+import com.example.data.AccessGateState
+import com.example.data.AccessStatus
+import com.example.data.CrashReporter
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.data.authStateFlow
@@ -64,16 +70,19 @@ import com.example.data.findActivity
 import com.example.data.signOutUser
 import com.example.ui.components.AnimatedLauncherSplash
 import com.example.ui.components.InAppUpdateDialog
+import com.example.ui.screens.AccessApprovalGateScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ExportHubScreen
 import com.example.ui.screens.NewsDeskScreen
 import com.example.ui.screens.ShortEditorScreen
 import com.example.ui.screens.VoiceStudioScreen
+import com.example.ui.theme.CaptionAmber
 import com.example.ui.theme.NewsReelStudioTheme
 import com.example.ui.viewmodel.StudioViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 private data class StudioTab(
     val label: String,
@@ -92,6 +101,8 @@ private val STUDIO_TABS = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Install global crash handler immediately so even startup exceptions are saved & uploaded.
+        CrashReporter.install(applicationContext)
         // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
         enableEdgeToEdge()
@@ -122,24 +133,91 @@ private fun NewsReelAppRoot() {
         AuthScreen(onAuthSuccess = {})
     } else {
         key(user.uid) {
-            val viewModel: StudioViewModel = viewModel(
-                key = user.uid,
-                factory = viewModelFactory {
-                    initializer {
-                        val app = checkNotNull(this[APPLICATION_KEY]) {
-                            "APPLICATION_KEY missing from CreationExtras"
-                        }
-                        val databaseId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
-                        StudioViewModel(
-                            appContext = app,
-                            repository = StudioRepository(db = db, context = app),
-                            currentUserId = user.uid
-                        )
-                    }
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val credentialManager = remember(context) { CredentialManager.create(context) }
+            val db = remember(context) {
+                FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+            }
+            val approvalRepo = remember(db) { AccessApprovalRepository(db = db) }
+            val gateState by remember(user.uid, approvalRepo) {
+                approvalRepo.observeAccessGate(user)
+            }.collectAsStateWithLifecycle(
+                initialValue = if (AccessApprovalRepository.isAdminUser(user)) {
+                    AccessGateState.Approved(isAdmin = true)
+                } else {
+                    AccessGateState.Loading
                 }
             )
-            StudioMainShell(viewModel = viewModel)
+            var manualGateState by remember(user.uid) { mutableStateOf<AccessGateState?>(null) }
+            var isSubmittingRequest by remember(user.uid) { mutableStateOf(false) }
+            var gateFeedback by remember(user.uid) { mutableStateOf<String?>(null) }
+
+            val effectiveGateState = if (gateState is AccessGateState.Approved) gateState else (manualGateState ?: gateState)
+
+            if (effectiveGateState is AccessGateState.Approved) {
+                val viewModel: StudioViewModel = viewModel(
+                    key = user.uid,
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY]) {
+                                "APPLICATION_KEY missing from CreationExtras"
+                            }
+                            val databaseId = app.getString(R.string.firestore_database_id)
+                            val vmDb = FirebaseFirestore.getInstance(databaseId)
+                            StudioViewModel(
+                                appContext = app,
+                                repository = StudioRepository(db = vmDb, context = app),
+                                currentUserId = user.uid
+                            )
+                        }
+                    }
+                )
+                StudioMainShell(viewModel = viewModel)
+            } else {
+                AccessApprovalGateScreen(
+                    userEmail = user.email.orEmpty(),
+                    userDisplayName = user.displayName.orEmpty(),
+                    gateState = effectiveGateState,
+                    isSubmitting = isSubmittingRequest,
+                    feedbackMessage = gateFeedback,
+                    onRequestAccess = { note ->
+                        scope.launch {
+                            isSubmittingRequest = true
+                            gateFeedback = null
+                            approvalRepo.submitAccessRequest(user, note)
+                                .onSuccess {
+                                    manualGateState = null
+                                    gateFeedback = "Approval request sent! You will unlock automatically once approved."
+                                }
+                                .onFailure { err ->
+                                    gateFeedback = err.localizedMessage ?: "Failed to send request. Try again."
+                                }
+                            isSubmittingRequest = false
+                        }
+                    },
+                    onRefreshStatus = {
+                        scope.launch {
+                            isSubmittingRequest = true
+                            gateFeedback = null
+                            val refreshed = approvalRepo.refreshAccessGateOnce(user)
+                            manualGateState = refreshed
+                            gateFeedback = when (refreshed) {
+                                is AccessGateState.Approved -> "Approved! Opening NewsReel Studio…"
+                                is AccessGateState.Pending -> "Still pending owner approval."
+                                is AccessGateState.Rejected -> "Access is currently declined."
+                                is AccessGateState.NeedsRequest -> "No request submitted yet. Tap Request Approval."
+                                is AccessGateState.Error -> refreshed.message
+                                AccessGateState.Loading -> null
+                            }
+                            isSubmittingRequest = false
+                        }
+                    },
+                    onSignOut = {
+                        signOutUser(credentialManager, scope)
+                    }
+                )
+            }
         }
     }
 }
@@ -152,6 +230,10 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(selectedTab) {
+        STUDIO_TABS.getOrNull(selectedTab)?.let { CrashReporter.setLastScreen(it.label) }
+    }
 
     // Return to News Desk on back press from secondary tabs
     BackHandler(enabled = selectedTab != 0) {
@@ -211,6 +293,13 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val isPolishingMicAudio by viewModel.isPolishingMicAudio.collectAsStateWithLifecycle()
     val cloneServerConfig by viewModel.cloneServerConfig.collectAsStateWithLifecycle()
     val isTestingCloneServer by viewModel.isTestingCloneServer.collectAsStateWithLifecycle()
+    val crashLogs by viewModel.crashLogsState.collectAsStateWithLifecycle()
+    val pendingCrashCount by viewModel.pendingCrashCount.collectAsStateWithLifecycle()
+    val isUploadingCrashes by viewModel.isUploadingCrashes.collectAsStateWithLifecycle()
+    val accessRequests by viewModel.accessRequestsState.collectAsStateWithLifecycle()
+    val pendingApprovalCount = remember(accessRequests) {
+        accessRequests.count { it.statusEnum == AccessStatus.PENDING }
+    }
     val elevenLabsKey by viewModel.elevenLabsUserKey.collectAsStateWithLifecycle()
     val voiceEngineStatus = remember(elevenLabsKey, cloneServerConfig, voiceSignature) { viewModel.getVoiceEngineStatus() }
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
@@ -247,10 +336,25 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                                 selected = selected,
                                 onClick = { selectedTab = idx },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
+                                    if (idx == 3 && viewModel.isAdminUser && pendingApprovalCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(containerColor = CaptionAmber) {
+                                                    Text("$pendingApprovalCount")
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    }
                                 },
                                 label = { Text(tab.label) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -280,10 +384,25 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                                 selected = selected,
                                 onClick = { selectedTab = idx },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
+                                    if (idx == 3 && viewModel.isAdminUser && pendingApprovalCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(containerColor = CaptionAmber) {
+                                                    Text("$pendingApprovalCount")
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    }
                                 },
                                 label = { Text(tab.label) },
                                 modifier = Modifier.testTag(tab.testTag)
@@ -453,6 +572,16 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             onUseSameSyncAccount = viewModel::useSameGoogleAccountForSync,
                             onSyncAllProjectsNow = viewModel::syncAllProjectsNow,
                             onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
+                            crashLogs = crashLogs,
+                            pendingCrashCount = pendingCrashCount,
+                            isUploadingCrashes = isUploadingCrashes,
+                            onUploadPendingCrashes = { viewModel.syncPendingCrashLogs(silent = false) },
+                            onClearCrashLogs = viewModel::clearAllCrashLogs,
+                            isAdminUser = viewModel.isAdminUser,
+                            accessRequests = accessRequests,
+                            onApproveAccessRequest = viewModel::approveAccessRequest,
+                            onRejectAccessRequest = viewModel::rejectAccessRequest,
+                            onDeleteAccessRequest = viewModel::deleteAccessRequest,
                             onSignOut = {
                                 viewModel.stopAllAudio()
                                 signOutUser(credentialManager, scope)

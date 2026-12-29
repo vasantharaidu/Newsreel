@@ -60,16 +60,31 @@ class SyncAccountManager(private val appContext: Context) {
         FirebaseFirestore.getInstance(syncApp, appContext.getString(R.string.firestore_database_id))
     }
 
-    private val _state = MutableStateFlow(buildCurrentState())
+    private val _state = MutableStateFlow(SyncAccountState())
     val state: StateFlow<SyncAccountState> = _state.asStateFlow()
 
-    fun refreshState() {
-        _state.value = buildCurrentState(_state.value.lastSyncLabel)
+    init {
+        refreshState()
     }
 
-    private fun buildCurrentState(lastLabel: String = ""): SyncAccountState {
-        val loginUser = primaryAuth.currentUser
-        val separateUser = runCatching { syncAuth.currentUser }.getOrNull()
+    fun refreshState() {
+        _state.value = buildCurrentState(_state.value.lastSyncLabel, _state.value.isSyncing)
+    }
+
+    private fun existingSeparateAuth(): FirebaseAuth? {
+        return runCatching {
+            val app = FirebaseApp.getApps(appContext).firstOrNull { it.name == SYNC_APP_NAME }
+                ?: return null
+            FirebaseAuth.getInstance(app)
+        }.getOrNull()
+    }
+
+    private fun buildCurrentState(
+        lastLabel: String = "",
+        isSyncing: Boolean = false
+    ): SyncAccountState {
+        val loginUser = runCatching { primaryAuth.currentUser }.getOrNull()
+        val separateUser = runCatching { existingSeparateAuth()?.currentUser }.getOrNull()
         val isSeparate = separateUser != null && separateUser.uid != loginUser?.uid
         return SyncAccountState(
             loginEmail = loginUser?.email.orEmpty(),
@@ -77,7 +92,7 @@ class SyncAccountManager(private val appContext: Context) {
             syncEmail = if (isSeparate) separateUser?.email.orEmpty() else loginUser?.email.orEmpty(),
             syncUid = if (isSeparate) separateUser?.uid.orEmpty() else loginUser?.uid.orEmpty(),
             isSeparateAccount = isSeparate,
-            isSyncing = _state.value.isSyncing,
+            isSyncing = isSyncing,
             lastSyncLabel = lastLabel
         )
     }
@@ -138,7 +153,7 @@ class SyncAccountManager(private val appContext: Context) {
             _state.value = current.copy(lastSyncLabel = "Live synced (${shorts.size} projects)")
             return Result.success(shorts.size)
         }
-        val targetUid = syncAuth.currentUser?.uid
+        val targetUid = existingSeparateAuth()?.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Connect a Google sync account first."))
 
         _state.value = current.copy(isSyncing = true)
@@ -150,7 +165,7 @@ class SyncAccountManager(private val appContext: Context) {
                 if (res.isSuccess) count++
             }
             val label = "Synced $count/${shorts.size} project(s)"
-            _state.value = buildCurrentState(label).copy(isSyncing = false)
+            _state.value = buildCurrentState(label, isSyncing = false)
             Result.success(count)
         } catch (e: CancellationException) {
             _state.value = _state.value.copy(isSyncing = false)

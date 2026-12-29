@@ -424,4 +424,21 @@ class StudioRepository(
             Result.failure(e)
         }
     }
+
+    fun observeCrashLogs(userId: String): Flow<List<CrashLogEntry>> =
+        CrashReporter.observeCloudCrashLogs(db, userId)
+
+    suspend fun uploadPendingCrashLogs(appContext: Context): Result<Int> {
+        val uid = auth.currentUser?.uid ?: return Result.success(0)
+        return CrashReporter.uploadPendingCrashes(appContext, db, uid)
+    }
+
+    suspend fun clearCrashLogs(appContext: Context): Result<Unit> {
+        CrashReporter.clearLocalHistory(appContext)
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        return CrashReporter.clearCloudCrashLogs(db, uid)
+    }
+
+    fun accessApprovalRepository(): AccessApprovalRepository =
+        AccessApprovalRepository(db = db, auth = auth)
 }

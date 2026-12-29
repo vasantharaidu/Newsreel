@@ -5,6 +5,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AccessApprovalRepository
+import com.example.data.AccessRequest
+import com.example.data.AccessStatus
 import com.example.data.AppReleaseInfo
 import com.example.data.AppUpdateService
 import com.example.data.AudioRecorderHelper
@@ -22,6 +25,8 @@ import com.example.data.ComedySkitPack
 import com.example.data.CopyrightFreeImageService
 import com.example.data.CopyrightGuardService
 import com.example.data.CopyrightReport
+import com.example.data.CrashLogEntry
+import com.example.data.CrashReporter
 import com.example.data.ElevenLabsVoiceItem
 import com.example.data.ElevenLabsVoiceService
 import com.example.data.EngineAvailabilityStatus
@@ -66,6 +71,8 @@ import com.example.data.YouTubeUploadResult
 import com.example.data.YouTubeUploadService
 import com.example.data.YouTubeVideoRenderer
 import androidx.credentials.CredentialManager
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -74,6 +81,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -314,10 +322,45 @@ class StudioViewModel(
     fun hasAnyElevenLabsKey(): Boolean =
         voiceService.isApiKeyConfigured(elevenLabsUserKey.value)
 
+    private val approvalRepo = repository.accessApprovalRepository()
+    val isAdminUser: Boolean = AccessApprovalRepository.isAdminUser(Firebase.auth.currentUser)
+
+    val accessRequestsState: StateFlow<List<AccessRequest>> = approvalRepo.observeAllRequests()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _localCrashHistory = MutableStateFlow(CrashReporter.loadLocalHistory(appContext))
+    private val _pendingCrashCount = MutableStateFlow(CrashReporter.loadPendingCount(appContext))
+    val pendingCrashCount: StateFlow<Int> = _pendingCrashCount.asStateFlow()
+
+    private val _isUploadingCrashes = MutableStateFlow(false)
+    val isUploadingCrashes: StateFlow<Boolean> = _isUploadingCrashes.asStateFlow()
+
+    val crashLogsState: StateFlow<List<CrashLogEntry>> = combine(
+        repository.observeCrashLogs(currentUserId).catch { emit(emptyList()) },
+        _localCrashHistory
+    ) { cloud, local ->
+        val byId = linkedMapOf<String, CrashLogEntry>()
+        cloud.forEach { entry ->
+            if (entry.id.isNotBlank()) byId[entry.id] = entry.copy(uploadedToCloud = true)
+        }
+        local.forEach { entry ->
+            if (entry.id.isNotBlank() && entry.id !in byId) {
+                byId[entry.id] = entry
+            }
+        }
+        byId.values.sortedByDescending { it.occurredAtMs }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        CrashReporter.loadLocalHistory(appContext)
+    )
+
     init {
         refreshNews(NewsLanguage.BILINGUAL)
         syncAccountManager.refreshState()
         checkForAppUpdate(openDialogEvenIfUpToDate = false)
+        syncPendingCrashLogs(silent = true)
     }
 
     fun clearToast() {
@@ -1949,6 +1992,93 @@ class StudioViewModel(
             } finally {
                 _isTestingCloneServer.value = false
             }
+        }
+    }
+
+    fun syncPendingCrashLogs(silent: Boolean = false) {
+        if (_isUploadingCrashes.value) return
+        viewModelScope.launch {
+            _isUploadingCrashes.value = true
+            try {
+                val res = repository.uploadPendingCrashLogs(appContext)
+                _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
+                _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
+                res.onSuccess { count ->
+                    if (!silent) {
+                        _toastMessage.value = if (count > 0) {
+                            "Uploaded $count crash report(s) to database"
+                        } else {
+                            "All crash logs are already synced to database"
+                        }
+                    } else if (count > 0) {
+                        _toastMessage.value = "Uploaded $count previous crash report(s) to database"
+                    }
+                }.onFailure { err ->
+                    if (!silent) {
+                        _toastMessage.value = "Crash upload failed: ${err.localizedMessage}"
+                    }
+                }
+            } finally {
+                _isUploadingCrashes.value = false
+            }
+        }
+    }
+
+    fun clearAllCrashLogs() {
+        viewModelScope.launch {
+            _isUploadingCrashes.value = true
+            try {
+                repository.clearCrashLogs(appContext)
+                    .onSuccess {
+                        _localCrashHistory.value = emptyList()
+                        _pendingCrashCount.value = 0
+                        _toastMessage.value = "Crash logs cleared"
+                    }
+                    .onFailure { err ->
+                        _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
+                        _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
+                        _toastMessage.value = "Cleared local logs; cloud clear failed: ${err.localizedMessage}"
+                    }
+            } finally {
+                _isUploadingCrashes.value = false
+            }
+        }
+    }
+
+    fun approveAccessRequest(request: AccessRequest) {
+        viewModelScope.launch {
+            approvalRepo.reviewRequest(request.userId.ifBlank { request.id }, AccessStatus.APPROVED)
+                .onSuccess {
+                    _toastMessage.value = "Approved ${request.email}"
+                }
+                .onFailure { err ->
+                    _toastMessage.value = "Could not approve: ${err.localizedMessage}"
+                }
+        }
+    }
+
+    fun rejectAccessRequest(request: AccessRequest) {
+        val actionLabel = if (request.statusEnum == AccessStatus.APPROVED) "Revoked" else "Rejected"
+        viewModelScope.launch {
+            approvalRepo.reviewRequest(request.userId.ifBlank { request.id }, AccessStatus.REJECTED)
+                .onSuccess {
+                    _toastMessage.value = "$actionLabel ${request.email}"
+                }
+                .onFailure { err ->
+                    _toastMessage.value = "Could not update: ${err.localizedMessage}"
+                }
+        }
+    }
+
+    fun deleteAccessRequest(request: AccessRequest) {
+        viewModelScope.launch {
+            approvalRepo.deleteRequest(request.userId.ifBlank { request.id })
+                .onSuccess {
+                    _toastMessage.value = "Removed request for ${request.email}"
+                }
+                .onFailure { err ->
+                    _toastMessage.value = "Delete failed: ${err.localizedMessage}"
+                }
         }
     }
 
