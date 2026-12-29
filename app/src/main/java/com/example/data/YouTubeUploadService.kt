@@ -52,6 +52,11 @@ class YouTubeUploadService {
             .setRequestedScopes(listOf(Scope(YOUTUBE_UPLOAD_SCOPE)))
             .build()
 
+    fun buildAnalyticsAuthorizationRequest(): AuthorizationRequest =
+        AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(YOUTUBE_READONLY_SCOPE)))
+            .build()
+
     fun authorizationClient(context: Context) = Identity.getAuthorizationClient(context)
 
     suspend fun fetchMyChannel(accessToken: String): Result<YouTubeChannelInfo> =
@@ -109,6 +114,7 @@ class YouTubeUploadService {
         videoFile: File,
         short: ShortProject,
         privacyStatus: String = "private",
+        publishAtIsoUtc: String? = null,
         onProgress: (Float) -> Unit = {}
     ): Result<YouTubeUploadResult> = withContext(Dispatchers.IO) {
         if (accessToken.isBlank()) {
@@ -118,9 +124,14 @@ class YouTubeUploadService {
             return@withContext Result.failure(IllegalStateException("Rendered MP4 file is missing or empty."))
         }
 
-        val safePrivacy = when (privacyStatus.lowercase()) {
-            "public", "unlisted", "private" -> privacyStatus.lowercase()
-            else -> "private"
+        val scheduledUtc = publishAtIsoUtc?.trim().orEmpty()
+        val safePrivacy = if (scheduledUtc.isNotBlank()) {
+            "private" // YouTube Data API v3 requires privacyStatus=private when publishAt is set
+        } else {
+            when (privacyStatus.lowercase()) {
+                "public", "unlisted", "private" -> privacyStatus.lowercase()
+                else -> "private"
+            }
         }
 
         val baseTitle = short.youtubeTitle.ifBlank { short.title }.trim().take(90)
@@ -176,6 +187,9 @@ class YouTubeUploadService {
                 JSONObject().apply {
                     put("privacyStatus", safePrivacy)
                     put("selfDeclaredMadeForKids", false)
+                    if (scheduledUtc.isNotBlank()) {
+                        put("publishAt", scheduledUtc)
+                    }
                 }
             )
         }.toString().toByteArray(Charsets.UTF_8)
@@ -263,7 +277,7 @@ class YouTubeUploadService {
                     videoId = videoId,
                     videoUrl = "https://youtube.com/shorts/$videoId",
                     title = finalTitle,
-                    privacyStatus = safePrivacy
+                    privacyStatus = if (scheduledUtc.isNotBlank()) "scheduled ($scheduledUtc)" else safePrivacy
                 )
             )
         } catch (e: CancellationException) {
@@ -274,6 +288,207 @@ class YouTubeUploadService {
         } finally {
             initConn?.disconnect()
             uploadConn?.disconnect()
+        }
+    }
+
+    suspend fun uploadCaptionsSrt(
+        accessToken: String,
+        videoId: String,
+        srtText: String,
+        languageCode: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || videoId.isBlank() || srtText.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Missing captions upload parameters."))
+        }
+        var conn: HttpURLConnection? = null
+        try {
+            val boundary = "nr_cap_${System.currentTimeMillis()}"
+            val metaJson = JSONObject().apply {
+                put(
+                    "snippet",
+                    JSONObject().apply {
+                        put("videoId", videoId)
+                        put("language", languageCode.ifBlank { "ta" })
+                        put("name", if (languageCode == "en") "English Subtitles" else "Tamil Subtitles")
+                        put("isDraft", false)
+                    }
+                )
+            }.toString()
+            val payload = buildString {
+                append("--$boundary\r\n")
+                append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+                append(metaJson).append("\r\n")
+                append("--$boundary\r\n")
+                append("Content-Type: application/octet-stream\r\n\r\n")
+                append(srtText).append("\r\n")
+                append("--$boundary--\r\n")
+            }.toByteArray(Charsets.UTF_8)
+
+            val url = URL("https://www.googleapis.com/upload/youtube/v3/captions?part=snippet&uploadType=multipart")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 20_000
+                readTimeout = 30_000
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+                setFixedLengthStreamingMode(payload.size)
+            }
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                return@withContext Result.failure(parseYouTubeException(code, body))
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun uploadThumbnail(
+        accessToken: String,
+        videoId: String,
+        pngFile: File
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || videoId.isBlank() || !pngFile.exists()) {
+            return@withContext Result.failure(IllegalStateException("Missing thumbnail upload parameters."))
+        }
+        var conn: HttpURLConnection? = null
+        try {
+            val bytes = pngFile.readBytes()
+            val url = URL("https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=$videoId&uploadType=media")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 20_000
+                readTimeout = 30_000
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "image/png")
+                setFixedLengthStreamingMode(bytes.size)
+            }
+            conn.outputStream.use { it.write(bytes) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                return@withContext Result.failure(parseYouTubeException(code, body))
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun fetchChannelAnalytics(accessToken: String): Result<YouTubeChannelAnalytics> =
+        withContext(Dispatchers.IO) {
+            if (accessToken.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Connect YouTube Analytics first."))
+            }
+            try {
+                val channelJson = getJson(
+                    "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
+                    accessToken
+                ).getOrElse { return@withContext Result.failure(it) }
+
+                val channelItem = channelJson.optJSONArray("items")?.optJSONObject(0)
+                    ?: return@withContext Result.failure(IllegalStateException("No YouTube channel found on this Google account."))
+                val cId = channelItem.optString("id")
+                val cSnippet = channelItem.optJSONObject("snippet")
+                val cStats = channelItem.optJSONObject("statistics")
+
+                val searchRes = getJson(
+                    "https://www.googleapis.com/youtube/v3/search?part=snippet&forMine=true&type=video&order=date&maxResults=8",
+                    accessToken
+                ).getOrNull()
+
+                val videoIds = buildList {
+                    val items = searchRes?.optJSONArray("items")
+                    if (items != null) {
+                        for (i in 0 until items.length()) {
+                            val idObj = items.optJSONObject(i)?.optJSONObject("id")
+                            val vid = idObj?.optString("videoId").orEmpty()
+                            if (vid.isNotBlank()) add(vid)
+                        }
+                    }
+                }
+
+                val recentStats = if (videoIds.isNotEmpty()) {
+                    val statsJson = getJson(
+                        "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${videoIds.joinToString(",")}",
+                        accessToken
+                    ).getOrNull()
+                    val arr = statsJson?.optJSONArray("items")
+                    buildList {
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val v = arr.optJSONObject(i) ?: continue
+                                val sn = v.optJSONObject("snippet")
+                                val st = v.optJSONObject("statistics")
+                                add(
+                                    YouTubeRecentVideoStat(
+                                        videoId = v.optString("id"),
+                                        title = sn?.optString("title").orEmpty(),
+                                        publishedAt = sn?.optString("publishedAt").orEmpty().take(10),
+                                        viewCount = st?.optString("viewCount")?.toLongOrNull() ?: 0L,
+                                        likeCount = st?.optString("likeCount")?.toLongOrNull() ?: 0L,
+                                        commentCount = st?.optString("commentCount")?.toLongOrNull() ?: 0L
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else emptyList()
+
+                Result.success(
+                    YouTubeChannelAnalytics(
+                        channelId = cId,
+                        title = cSnippet?.optString("title", "My Channel").orEmpty().ifBlank { "My Channel" },
+                        customHandle = cSnippet?.optString("customUrl").orEmpty(),
+                        subscriberCount = cStats?.optString("subscriberCount")?.toLongOrNull() ?: 0L,
+                        totalViews = cStats?.optString("viewCount")?.toLongOrNull() ?: 0L,
+                        videoCount = cStats?.optString("videoCount")?.toLongOrNull() ?: 0L,
+                        recentVideos = recentStats
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    private fun getJson(urlStr: String, accessToken: String): Result<JSONObject> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                Result.failure(parseYouTubeException(code, body))
+            } else {
+                Result.success(JSONObject(body))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
         }
     }
 

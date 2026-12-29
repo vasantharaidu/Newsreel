@@ -57,17 +57,45 @@ import com.example.data.VoiceProfile
 import com.example.data.VoiceProvider
 import com.example.data.VoiceSampleMatcher
 import com.example.data.VoiceStatus
+import com.example.data.AbExperiment
+import com.example.data.ContentCalendarEntry
 import com.example.data.NewsTemplate
 import com.example.data.RetentionScorecard
 import com.example.data.ShortsLengthPreset
 import com.example.data.SyncAccountManager
 import com.example.data.SyncAccountState
+import com.example.data.ThumbnailConfig
+import com.example.data.ThumbnailGenerator
 import com.example.data.CaptionAccentColor
 import com.example.data.VideoFormatMode
 import com.example.data.VideoLayoutStyle
 import com.example.data.YouTubeChannelInfo
 import com.example.data.YouTubeFormat
 import com.example.data.YouTubeHookStyle
+import com.example.data.AppWorkspaceSettings
+import com.example.data.CaptionFontStyle
+import com.example.data.CaptionPosition
+import com.example.data.CustomPresentationStyle
+import com.example.data.DocumentResearchParser
+import com.example.data.ExportFpsPreset
+import com.example.data.ExportQualityPreset
+import com.example.data.ImagePositionMode
+import com.example.data.ImportedVideoAudit
+import com.example.data.NewsCategoryFilter
+import com.example.data.PresentationSlide
+import com.example.data.PresentationStyle
+import com.example.data.ProjectVersionSnapshot
+import com.example.data.ProjectWorkspaceData
+import com.example.data.RenderRecoveryCheckpoint
+import com.example.data.ResearchAndScriptAiEngine
+import com.example.data.ResearchBrief
+import com.example.data.SlideType
+import com.example.data.StoryboardScene
+import com.example.data.StoryboardVisualType
+import com.example.data.StructuredEightPartScript
+import com.example.data.StudioWorkspaceStore
+import com.example.data.TamilRegister
+import com.example.data.YouTubeChannelAnalytics
 import com.example.data.YouTubeTrendEngine
 import com.example.data.YouTubeUploadResult
 import com.example.data.YouTubeUploadService
@@ -111,6 +139,9 @@ class StudioViewModel(
     private val neuralVoiceEngine = NeuralVoiceEngine(appContext, audioHelper)
     private val voiceSampleMatcher = VoiceSampleMatcher(appContext)
     private val cloneClient = SelfHostedCloneClient(appContext)
+    private val workspaceStore = StudioWorkspaceStore(appContext)
+    private val documentParser = DocumentResearchParser(appContext)
+    private val proAiEngine = ResearchAndScriptAiEngine()
     private var ampJob: Job? = null
     private var musicPreviewJob: Job? = null
 
@@ -168,6 +199,9 @@ class StudioViewModel(
     private val _selectedLanguage = MutableStateFlow(NewsLanguage.BILINGUAL)
     val selectedLanguage: StateFlow<NewsLanguage> = _selectedLanguage.asStateFlow()
 
+    private val _selectedCategoryFilter = MutableStateFlow(NewsCategoryFilter.ALL)
+    val selectedCategoryFilter: StateFlow<NewsCategoryFilter> = _selectedCategoryFilter.asStateFlow()
+
     private val _newsState = MutableStateFlow<UiState<List<NewsArticle>>>(UiState.Loading)
     val newsState: StateFlow<UiState<List<NewsArticle>>> = _newsState.asStateFlow()
 
@@ -176,6 +210,49 @@ class StudioViewModel(
 
     private val _isGeneratingScript = MutableStateFlow(false)
     val isGeneratingScript: StateFlow<Boolean> = _isGeneratingScript.asStateFlow()
+
+    // --- Pro News Studio Workspace, Multi-Source Research, Bilingual & Settings State ---
+    private val _workspaceSettings = MutableStateFlow(workspaceStore.loadSettings())
+    val workspaceSettings: StateFlow<AppWorkspaceSettings> = _workspaceSettings.asStateFlow()
+
+    private val _workspaceById = MutableStateFlow<Map<String, ProjectWorkspaceData>>(emptyMap())
+    val workspaceById: StateFlow<Map<String, ProjectWorkspaceData>> = _workspaceById.asStateFlow()
+
+    private val _customStyles = MutableStateFlow(workspaceStore.loadCustomStyles())
+    val customStyles: StateFlow<List<CustomPresentationStyle>> = _customStyles.asStateFlow()
+
+    private val _calendarEntries = MutableStateFlow(workspaceStore.loadCalendarEntries())
+    val calendarEntries: StateFlow<List<ContentCalendarEntry>> = _calendarEntries.asStateFlow()
+
+    private val _abExperiments = MutableStateFlow(workspaceStore.loadAbExperiments())
+    val abExperiments: StateFlow<List<AbExperiment>> = _abExperiments.asStateFlow()
+
+    private val _renderCheckpoint = MutableStateFlow(workspaceStore.loadRenderCheckpoint())
+    val renderCheckpoint: StateFlow<RenderRecoveryCheckpoint?> = _renderCheckpoint.asStateFlow()
+
+    private val _researchBrief = MutableStateFlow<ResearchBrief?>(null)
+    val researchBrief: StateFlow<ResearchBrief?> = _researchBrief.asStateFlow()
+
+    private val _isResearching = MutableStateFlow(false)
+    val isResearching: StateFlow<Boolean> = _isResearching.asStateFlow()
+
+    private val _isImportingSource = MutableStateFlow(false)
+    val isImportingSource: StateFlow<Boolean> = _isImportingSource.asStateFlow()
+
+    private val _isGeneratingStoryboard = MutableStateFlow(false)
+    val isGeneratingStoryboard: StateFlow<Boolean> = _isGeneratingStoryboard.asStateFlow()
+
+    private val _isAnalyzingVideo = MutableStateFlow(false)
+    val isAnalyzingVideo: StateFlow<Boolean> = _isAnalyzingVideo.asStateFlow()
+
+    private val _isRegeneratingLineIdx = MutableStateFlow<Int?>(null)
+    val isRegeneratingLineIdx: StateFlow<Int?> = _isRegeneratingLineIdx.asStateFlow()
+
+    private val _youTubeAnalytics = MutableStateFlow<YouTubeChannelAnalytics?>(null)
+    val youTubeAnalytics: StateFlow<YouTubeChannelAnalytics?> = _youTubeAnalytics.asStateFlow()
+
+    private val _isLoadingYouTubeAnalytics = MutableStateFlow(false)
+    val isLoadingYouTubeAnalytics: StateFlow<Boolean> = _isLoadingYouTubeAnalytics.asStateFlow()
 
     private val _isCloningVoice = MutableStateFlow(false)
     val isCloningVoice: StateFlow<Boolean> = _isCloningVoice.asStateFlow()
@@ -224,8 +301,15 @@ class StudioViewModel(
     private val _isBuildingSlideshow = MutableStateFlow(false)
     val isBuildingSlideshow: StateFlow<Boolean> = _isBuildingSlideshow.asStateFlow()
 
-    // OAuth access token strictly held in memory only — never persisted or logged.
+    // OAuth access tokens strictly held in memory only — never persisted or logged.
     private var youTubeAccessToken: String? = null
+    private var youTubeAnalyticsToken: String? = null
+
+    private val _isGeneratingThumbnail = MutableStateFlow(false)
+    val isGeneratingThumbnail: StateFlow<Boolean> = _isGeneratingThumbnail.asStateFlow()
+
+    private val _lastThumbnailFile = MutableStateFlow<File?>(null)
+    val lastThumbnailFile: StateFlow<File?> = _lastThumbnailFile.asStateFlow()
 
     private val _youTubeChannel = MutableStateFlow<YouTubeChannelInfo?>(null)
     val youTubeChannel: StateFlow<YouTubeChannelInfo?> = _youTubeChannel.asStateFlow()
@@ -370,6 +454,22 @@ class StudioViewModel(
         syncAccountManager.refreshState()
         checkForAppUpdate(openDialogEvenIfUpToDate = false)
         syncPendingCrashLogs(silent = true)
+        viewModelScope.launch {
+            shortsState.collect { state ->
+                val list = (state as? UiState.Success)?.data.orEmpty()
+                if (list.isNotEmpty()) {
+                    val map = _workspaceById.value.toMutableMap()
+                    var changed = false
+                    list.forEach { proj ->
+                        if (proj.id.isNotBlank() && proj.id !in map) {
+                            map[proj.id] = workspaceStore.loadProjectWorkspace(proj.id)
+                            changed = true
+                        }
+                    }
+                    if (changed) _workspaceById.value = map
+                }
+            }
+        }
     }
 
     fun clearToast() {
@@ -439,14 +539,758 @@ class StudioViewModel(
         _toastMessage.value = "Applied Brand Kit defaults to this Short!"
     }
 
-    fun refreshNews(language: NewsLanguage = _selectedLanguage.value) {
+    fun refreshNews(
+        language: NewsLanguage = _selectedLanguage.value,
+        categoryFilter: NewsCategoryFilter = _selectedCategoryFilter.value
+    ) {
+        _selectedCategoryFilter.value = categoryFilter
         viewModelScope.launch {
             _newsState.value = UiState.Loading
-            val result = newsRepo.fetchLiveNews(language)
+            val result = newsRepo.fetchLiveNews(language, categoryFilter)
             _newsState.value = result.fold(
                 onSuccess = { UiState.Success(it) },
                 onFailure = { UiState.Error(it.localizedMessage ?: "Unable to fetch news feeds.") }
             )
+        }
+    }
+
+    fun searchNews(query: String, language: NewsLanguage = _selectedLanguage.value) {
+        viewModelScope.launch {
+            _newsState.value = UiState.Loading
+            val result = newsRepo.searchTopicFeeds(query, language)
+            _newsState.value = result.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.localizedMessage ?: "Search failed.") }
+            )
+        }
+    }
+
+    fun importArticleFromUrl(url: String, onLoaded: (NewsArticle) -> Unit = {}) {
+        if (_isImportingSource.value) return
+        viewModelScope.launch {
+            _isImportingSource.value = true
+            try {
+                documentParser.fetchUrlArticle(url)
+                    .onSuccess { article ->
+                        prependImportedArticle(article)
+                        _toastMessage.value = "Loaded article: ${article.title.take(40)}"
+                        onLoaded(article)
+                    }
+                    .onFailure { err ->
+                        _toastMessage.value = err.localizedMessage ?: "Failed to read URL."
+                    }
+            } finally {
+                _isImportingSource.value = false
+            }
+        }
+    }
+
+    fun importDocumentFromUri(uri: Uri, onLoaded: (NewsArticle) -> Unit = {}) {
+        if (_isImportingSource.value) return
+        viewModelScope.launch {
+            _isImportingSource.value = true
+            try {
+                documentParser.extractDocument(uri)
+                    .onSuccess { article ->
+                        prependImportedArticle(article)
+                        _toastMessage.value = "Extracted ${article.source}"
+                        onLoaded(article)
+                    }
+                    .onFailure { err ->
+                        _toastMessage.value = err.localizedMessage ?: "Document import failed."
+                    }
+            } finally {
+                _isImportingSource.value = false
+            }
+        }
+    }
+
+    private fun prependImportedArticle(article: NewsArticle) {
+        val current = (_newsState.value as? UiState.Success)?.data.orEmpty()
+        _newsState.value = UiState.Success(listOf(article) + current.filterNot { it.id == article.id })
+    }
+
+    fun clearResearchBrief() {
+        _researchBrief.value = null
+    }
+
+    fun researchSelectedSources(
+        topic: String,
+        sources: List<NewsArticle>,
+        outputLanguage: NewsLanguage
+    ) {
+        if (_isResearching.value) return
+        viewModelScope.launch {
+            _isResearching.value = true
+            try {
+                proAiEngine.researchMultipleSources(topic, sources, outputLanguage)
+                    .onSuccess { brief ->
+                        _researchBrief.value = brief
+                        _toastMessage.value = "Verified ${brief.verifiedFacts.size} facts • ${brief.disputedClaims.size} disputed"
+                    }
+                    .onFailure { err ->
+                        logAndSyncNonFatal(err, "Multi-source Research")
+                        _toastMessage.value = err.localizedMessage ?: "Fact research failed."
+                    }
+            } finally {
+                _isResearching.value = false
+            }
+        }
+    }
+
+    fun saveCustomPresentationStyle(style: CustomPresentationStyle) {
+        val next = listOf(style) + _customStyles.value.filterNot { it.id == style.id }
+        _customStyles.value = next.take(12)
+        workspaceStore.saveCustomStyles(next.take(12))
+        _toastMessage.value = "Saved custom style: ${style.name}"
+    }
+
+    fun updateWorkspaceSettings(settings: AppWorkspaceSettings) {
+        _workspaceSettings.value = settings
+        workspaceStore.saveSettings(settings)
+    }
+
+    fun saveProjectWorkspace(data: ProjectWorkspaceData) {
+        val updated = data.copy(lastAutosaveMs = System.currentTimeMillis())
+        workspaceStore.saveProjectWorkspace(updated)
+        _workspaceById.value = _workspaceById.value + (updated.shortId to updated)
+    }
+
+    fun getOrLoadWorkspace(shortId: String): ProjectWorkspaceData {
+        return _workspaceById.value[shortId] ?: workspaceStore.loadProjectWorkspace(shortId).also {
+            if (shortId.isNotBlank()) _workspaceById.value = _workspaceById.value + (shortId to it)
+        }
+    }
+
+    fun generateProScript(
+        headline: String,
+        summary: String,
+        sourceName: String,
+        sourceUrl: String,
+        category: String,
+        outputLanguage: NewsLanguage,
+        presentationStyle: PresentationStyle,
+        customStyle: CustomPresentationStyle?,
+        tamilRegister: TamilRegister,
+        targetSeconds: Int,
+        formatMode: VideoFormatMode,
+        researchBrief: ResearchBrief? = _researchBrief.value,
+        sourceAuthor: String = "",
+        sourcePublishedLabel: String = "",
+        sourceImageUrl: String = "",
+        sourceImageCredit: String = "",
+        onCreated: (String) -> Unit
+    ) {
+        if (_isGeneratingScript.value) return
+        viewModelScope.launch {
+            _isGeneratingScript.value = true
+            try {
+                val res = proAiEngine.generateStructuredEightPartScript(
+                    headline = headline,
+                    summary = summary,
+                    sourceName = sourceName,
+                    sourceUrl = sourceUrl,
+                    category = category,
+                    outputLanguage = outputLanguage,
+                    presentationStyle = presentationStyle,
+                    customStyle = customStyle,
+                    tamilRegister = tamilRegister,
+                    targetSeconds = targetSeconds,
+                    formatMode = formatMode,
+                    researchBrief = researchBrief
+                )
+                res.onSuccess { pro ->
+                    val project = buildShortProjectFromGenerated(
+                        generated = pro.generated,
+                        headline = headline,
+                        sourceName = sourceName,
+                        sourceUrl = sourceUrl,
+                        category = category,
+                        outputLanguage = outputLanguage,
+                        formatMode = formatMode,
+                        badgeOverride = presentationStyle.defaultBadge,
+                        sourceAuthor = sourceAuthor,
+                        sourcePublishedLabel = sourcePublishedLabel,
+                        sourceImageUrl = sourceImageUrl,
+                        sourceImageCredit = sourceImageCredit
+                    )
+                    repository.createShort(project).onSuccess { newId ->
+                        val settings = _workspaceSettings.value
+                        val ws = ProjectWorkspaceData(
+                            shortId = newId,
+                            presentationStyle = presentationStyle,
+                            customStyleName = customStyle?.name.orEmpty(),
+                            tamilRegister = tamilRegister,
+                            eightPartScript = pro.eightPart,
+                            researchBrief = researchBrief,
+                            thumbnailConfig = ThumbnailConfig(
+                                headlineText = pro.generated.thumbnailHook.ifBlank { pro.generated.title.take(36) },
+                                subLabel = sourceName.ifBlank { category },
+                                badgeText = presentationStyle.defaultBadge
+                            ),
+                            captionPosition = settings.defaultCaptionPosition,
+                            captionFontStyle = settings.defaultCaptionFont
+                        )
+                        saveProjectWorkspace(ws)
+                        _activeShortId.value = newId
+                        _toastMessage.value = "8-Part ${presentationStyle.label} script ready! Fetching photos…"
+                        onCreated(newId)
+                        autoBuildRealPhotoSlideshow(project.copy(id = newId), project.editConfig)
+                    }.onFailure { err ->
+                        _toastMessage.value = "Failed to save project: ${err.localizedMessage}"
+                    }
+                }.onFailure { err ->
+                    logAndSyncNonFatal(err, "Generate 8-Part Script")
+                    _toastMessage.value = err.localizedMessage ?: "Script generation failed."
+                }
+            } finally {
+                _isGeneratingScript.value = false
+            }
+        }
+    }
+
+    fun generateBilingualTwinProjects(
+        headline: String,
+        summary: String,
+        sourceName: String,
+        sourceUrl: String,
+        category: String,
+        presentationStyle: PresentationStyle,
+        customStyle: CustomPresentationStyle?,
+        tamilRegister: TamilRegister,
+        targetSeconds: Int,
+        formatMode: VideoFormatMode,
+        researchBrief: ResearchBrief? = _researchBrief.value,
+        sourceAuthor: String = "",
+        sourcePublishedLabel: String = "",
+        sourceImageUrl: String = "",
+        sourceImageCredit: String = "",
+        onCreated: (String) -> Unit
+    ) {
+        if (_isGeneratingScript.value) return
+        viewModelScope.launch {
+            _isGeneratingScript.value = true
+            try {
+                val res = proAiEngine.generateBilingualTwinScripts(
+                    headline = headline,
+                    summary = summary,
+                    sourceName = sourceName,
+                    sourceUrl = sourceUrl,
+                    category = category,
+                    presentationStyle = presentationStyle,
+                    customStyle = customStyle,
+                    tamilRegister = tamilRegister,
+                    targetSeconds = targetSeconds,
+                    formatMode = formatMode,
+                    researchBrief = researchBrief
+                )
+                res.onSuccess { twin ->
+                    val taProject = buildShortProjectFromGenerated(
+                        generated = twin.tamilScript,
+                        headline = headline,
+                        sourceName = sourceName,
+                        sourceUrl = sourceUrl,
+                        category = category,
+                        outputLanguage = NewsLanguage.TAMIL,
+                        formatMode = formatMode,
+                        badgeOverride = presentationStyle.defaultBadge,
+                        sourceAuthor = sourceAuthor,
+                        sourcePublishedLabel = sourcePublishedLabel,
+                        sourceImageUrl = sourceImageUrl,
+                        sourceImageCredit = sourceImageCredit
+                    )
+                    val enProject = buildShortProjectFromGenerated(
+                        generated = twin.englishScript,
+                        headline = headline,
+                        sourceName = sourceName,
+                        sourceUrl = sourceUrl,
+                        category = category,
+                        outputLanguage = NewsLanguage.ENGLISH,
+                        formatMode = formatMode,
+                        badgeOverride = presentationStyle.defaultBadge,
+                        sourceAuthor = sourceAuthor,
+                        sourcePublishedLabel = sourcePublishedLabel,
+                        sourceImageUrl = sourceImageUrl,
+                        sourceImageCredit = sourceImageCredit
+                    )
+                    val taId = repository.createShort(taProject).getOrElse { err ->
+                        _toastMessage.value = "Failed to save Tamil twin: ${err.localizedMessage}"
+                        return@launch
+                    }
+                    val enId = repository.createShort(enProject).getOrElse { "" }
+                    val settings = _workspaceSettings.value
+                    saveProjectWorkspace(
+                        ProjectWorkspaceData(
+                            shortId = taId,
+                            presentationStyle = presentationStyle,
+                            customStyleName = customStyle?.name.orEmpty(),
+                            tamilRegister = tamilRegister,
+                            eightPartScript = twin.tamilEightPart,
+                            researchBrief = researchBrief,
+                            bilingualSiblingId = enId,
+                            bilingualRole = "TAMIL",
+                            thumbnailConfig = ThumbnailConfig(
+                                headlineText = twin.tamilScript.thumbnailHook.ifBlank { twin.tamilScript.title.take(36) },
+                                subLabel = sourceName,
+                                badgeText = presentationStyle.defaultBadge
+                            ),
+                            captionPosition = settings.defaultCaptionPosition,
+                            captionFontStyle = settings.defaultCaptionFont
+                        )
+                    )
+                    if (enId.isNotBlank()) {
+                        saveProjectWorkspace(
+                            ProjectWorkspaceData(
+                                shortId = enId,
+                                presentationStyle = presentationStyle,
+                                customStyleName = customStyle?.name.orEmpty(),
+                                tamilRegister = tamilRegister,
+                                eightPartScript = twin.englishEightPart,
+                                researchBrief = researchBrief,
+                                bilingualSiblingId = taId,
+                                bilingualRole = "ENGLISH",
+                                thumbnailConfig = ThumbnailConfig(
+                                    headlineText = twin.englishScript.thumbnailHook.ifBlank { twin.englishScript.title.take(36) },
+                                    subLabel = sourceName,
+                                    badgeText = presentationStyle.defaultBadge
+                                ),
+                                captionPosition = settings.defaultCaptionPosition,
+                                captionFontStyle = settings.defaultCaptionFont
+                            )
+                        )
+                    }
+                    _activeShortId.value = taId
+                    _toastMessage.value = if (enId.isNotBlank()) {
+                        "Created linked Tamil + English twin projects!"
+                    } else {
+                        "Tamil script created!"
+                    }
+                    onCreated(taId)
+                    autoBuildRealPhotoSlideshow(taProject.copy(id = taId), taProject.editConfig)
+                }.onFailure { err ->
+                    logAndSyncNonFatal(err, "Generate Bilingual Twins")
+                    _toastMessage.value = err.localizedMessage ?: "Bilingual twin generation failed."
+                }
+            } finally {
+                _isGeneratingScript.value = false
+            }
+        }
+    }
+
+    private fun buildShortProjectFromGenerated(
+        generated: com.example.data.GeneratedShortScript,
+        headline: String,
+        sourceName: String,
+        sourceUrl: String,
+        category: String,
+        outputLanguage: NewsLanguage,
+        formatMode: VideoFormatMode,
+        badgeOverride: String,
+        sourceAuthor: String,
+        sourcePublishedLabel: String,
+        sourceImageUrl: String,
+        sourceImageCredit: String
+    ): ShortProject {
+        val kit = brandKit.value
+        val useKit = kit.autoApplyToNewShorts
+        return ShortProject(
+            userId = currentUserId,
+            title = generated.title,
+            sourceHeadline = headline.take(280),
+            sourceUrl = sourceUrl.take(480),
+            sourceName = sourceName.take(110),
+            sourceAuthor = sourceAuthor.take(110),
+            sourcePublishedLabel = sourcePublishedLabel.take(70),
+            sourceImageUrl = sourceImageUrl.take(580),
+            sourceImageCredit = sourceImageCredit.take(220),
+            videoFormatMode = formatMode.code,
+            language = outputLanguage.name,
+            category = category.take(50),
+            hook = generated.hook,
+            scriptBody = generated.scriptBody,
+            cta = generated.cta,
+            youtubeTitle = generated.youtubeTitle,
+            youtubeDescription = generated.youtubeDescription,
+            hashtags = generated.hashtags,
+            backgroundPreset = generated.suggestedPreset.name,
+            captions = generated.captions,
+            editConfig = VideoEditConfig(
+                templatePreset = if (useKit) kit.defaultTemplate else NewsTemplate.DAILY_DIGEST_CLEAN.name,
+                layoutStyle = if (formatMode == VideoFormatMode.SHORT) VideoLayoutStyle.SPLIT_HEADLINE.name else VideoLayoutStyle.TICKER_BROADCAST.name,
+                captionAccentColor = if (useKit) kit.defaultAccentColor else CaptionAccentColor.AMBER_GOLD.name,
+                badgeText = if (useKit && kit.defaultBadgeText.isNotBlank()) kit.defaultBadgeText else badgeOverride,
+                musicTrack = if (useKit) kit.defaultMusicTrack else MusicTrack.CINEMATIC_RISE.name,
+                brandLogoFileName = if (useKit) kit.logoFileName else "",
+                brandWatermarkEnabled = if (useKit) kit.watermarkEnabled else false,
+                karaokeCaptions = true,
+                showProgressBar = true,
+                showTickerBar = true,
+                viewerQuestion = generated.viewerQuestion,
+                viewerOptionA = generated.viewerOptionA,
+                viewerOptionB = generated.viewerOptionB,
+                showViewerQuestion = generated.viewerQuestion.isNotBlank(),
+                showSourceCredit = sourceName.isNotBlank()
+            ),
+            audioDurationMs = generated.estimatedDurationMs,
+            thumbnailHook = generated.thumbnailHook,
+            status = ShortStatus.SCRIPT_READY.name
+        )
+    }
+
+    fun duplicateProject(source: ShortProject) {
+        viewModelScope.launch {
+            val copyProj = source.copy(
+                id = "",
+                title = "${source.title.take(90)} (Copy)",
+                status = ShortStatus.DRAFT.name,
+                localVoiceoverReady = false,
+                audioFileName = ""
+            )
+            repository.createShort(copyProj).onSuccess { newId ->
+                workspaceStore.duplicateProjectWorkspace(source.id, newId)
+                _workspaceById.value = _workspaceById.value + (newId to workspaceStore.loadProjectWorkspace(newId))
+                _activeShortId.value = newId
+                _toastMessage.value = "Duplicated project!"
+            }.onFailure { err ->
+                _toastMessage.value = "Duplicate failed: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun renameProject(short: ShortProject, newTitle: String) {
+        viewModelScope.launch {
+            repository.updateShort(short.id, mapOf("title" to newTitle.take(120)))
+                .onSuccess { _toastMessage.value = "Project renamed" }
+                .onFailure { _toastMessage.value = "Rename failed: ${it.localizedMessage}" }
+        }
+    }
+
+    fun saveVersionSnapshot(short: ShortProject, label: String) {
+        val ws = getOrLoadWorkspace(short.id)
+        val snap = ProjectVersionSnapshot(
+            snapshotId = "v_${System.currentTimeMillis()}",
+            label = label,
+            savedAtMs = System.currentTimeMillis(),
+            hook = short.hook,
+            scriptBody = short.scriptBody,
+            cta = short.cta,
+            youtubeTitle = short.youtubeTitle,
+            captionsCount = short.captions.size
+        )
+        saveProjectWorkspace(ws.copy(versions = (ws.versions + snap).takeLast(15)))
+        _toastMessage.value = "Saved version snapshot!"
+    }
+
+    fun restoreVersionSnapshot(short: ShortProject, snap: ProjectVersionSnapshot) {
+        viewModelScope.launch {
+            repository.updateShort(
+                shortId = short.id,
+                updates = mapOf(
+                    "hook" to snap.hook,
+                    "scriptBody" to snap.scriptBody,
+                    "cta" to snap.cta,
+                    "youtubeTitle" to snap.youtubeTitle
+                )
+            ).onSuccess {
+                _toastMessage.value = "Restored snapshot: ${snap.label}"
+            }
+        }
+    }
+
+    fun exportProjectBundle(short: ShortProject): File? {
+        val ws = getOrLoadWorkspace(short.id)
+        return runCatching { workspaceStore.exportProjectBundleFile(short, ws) }.getOrNull()
+    }
+
+    fun dismissRenderCheckpoint() {
+        _renderCheckpoint.value = null
+        workspaceStore.saveRenderCheckpoint(null)
+    }
+
+    fun updateCaptionStyling(shortId: String, position: CaptionPosition, font: CaptionFontStyle) {
+        val ws = getOrLoadWorkspace(shortId)
+        saveProjectWorkspace(ws.copy(captionPosition = position, captionFontStyle = font))
+    }
+
+    fun updateEightPartScript(short: ShortProject, eightPart: StructuredEightPartScript) {
+        val ws = getOrLoadWorkspace(short.id)
+        saveProjectWorkspace(ws.copy(eightPartScript = eightPart))
+        val mergedHook = eightPart.openingHook.ifBlank { short.hook }
+        val mergedBody = eightPart.toMergedBody().ifBlank { short.scriptBody }
+        val mergedCta = eightPart.conclusion.ifBlank { short.cta }
+        viewModelScope.launch {
+            repository.updateShort(
+                shortId = short.id,
+                updates = mapOf(
+                    "hook" to mergedHook.take(800),
+                    "scriptBody" to mergedBody.take(25_000),
+                    "cta" to mergedCta.take(600)
+                )
+            ).onSuccess {
+                _toastMessage.value = "8-Part storytelling script saved!"
+            }.onFailure { err ->
+                _toastMessage.value = "Script save failed: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun generateStoryboardAndSlides(short: ShortProject) {
+        if (_isGeneratingStoryboard.value) return
+        viewModelScope.launch {
+            _isGeneratingStoryboard.value = true
+            try {
+                val existingImgs = buildList {
+                    if (short.editConfig.customImageFileName.isNotBlank()) add(short.editConfig.customImageFileName)
+                    addAll(short.editConfig.slideshowImageList)
+                }.distinct()
+                proAiEngine.generateStoryboardAndSlides(short, existingImgs)
+                    .onSuccess { (scenes, slides) ->
+                        val ws = getOrLoadWorkspace(short.id)
+                        saveProjectWorkspace(
+                            ws.copy(
+                                storyboard = scenes,
+                                slides = (slides + ws.slides).distinctBy { it.id }.take(20),
+                                storyboardApproved = false
+                            )
+                        )
+                        _toastMessage.value = "Storyboard ready (${scenes.size} scenes, ${slides.size} slides)!"
+                    }
+                    .onFailure { err ->
+                        logAndSyncNonFatal(err, "Generate Storyboard")
+                        _toastMessage.value = err.localizedMessage ?: "Storyboard generation failed."
+                    }
+            } finally {
+                _isGeneratingStoryboard.value = false
+            }
+        }
+    }
+
+    fun approveStoryboard(shortId: String, approved: Boolean) {
+        val ws = getOrLoadWorkspace(shortId)
+        saveProjectWorkspace(ws.copy(storyboardApproved = approved))
+        _toastMessage.value = if (approved) "Storyboard approved for rendering!" else "Storyboard unlocked for edits"
+    }
+
+    fun updateStoryboardScene(shortId: String, scene: StoryboardScene) {
+        val ws = getOrLoadWorkspace(shortId)
+        val updated = ws.storyboard.map { if (it.id == scene.id) scene else it }
+        saveProjectWorkspace(ws.copy(storyboard = updated))
+    }
+
+    fun upsertPresentationSlide(shortId: String, slide: PresentationSlide) {
+        val ws = getOrLoadWorkspace(shortId)
+        val exists = ws.slides.any { it.id == slide.id }
+        val updated = if (exists) {
+            ws.slides.map { if (it.id == slide.id) slide else it }
+        } else {
+            ws.slides + slide
+        }
+        saveProjectWorkspace(ws.copy(slides = updated.take(24)))
+        _toastMessage.value = "Saved slide: ${slide.title.take(28)}"
+    }
+
+    fun deletePresentationSlide(shortId: String, slideId: String) {
+        val ws = getOrLoadWorkspace(shortId)
+        saveProjectWorkspace(
+            ws.copy(
+                slides = ws.slides.filterNot { it.id == slideId },
+                storyboard = ws.storyboard.map { if (it.slideId == slideId) it.copy(slideId = "") else it }
+            )
+        )
+    }
+
+    fun importUserVideoFromUri(shortId: String, uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val vidDir = File(appContext.filesDir, "videos").apply { mkdirs() }
+                val fileName = "clip_${shortId}_${System.currentTimeMillis()}.mp4"
+                val destFile = File(vidDir, fileName)
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    destFile.outputStream().use { out -> input.copyTo(out) }
+                } ?: throw IllegalStateException("Could not open selected video clip.")
+
+                val mmr = android.media.MediaMetadataRetriever()
+                var dur = 5000L
+                var w = 1280
+                var h = 720
+                try {
+                    mmr.setDataSource(destFile.absolutePath)
+                    dur = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5000L
+                    w = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1280
+                    h = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 720
+                } finally {
+                    runCatching { mmr.release() }
+                }
+
+                val ws = getOrLoadWorkspace(shortId)
+                saveProjectWorkspace(
+                    ws.copy(
+                        importedVideoFileName = fileName,
+                        importedVideoTrimStartMs = 0L,
+                        importedVideoTrimEndMs = dur,
+                        importedVideoRotateDeg = 0,
+                        videoAudit = ImportedVideoAudit(fileName = fileName, durationMs = dur, width = w, height = h)
+                    )
+                )
+                _toastMessage.value = "Original clip imported safely (${dur / 1000}s, ${w}x${h})!"
+            } catch (e: Exception) {
+                _toastMessage.value = "Video import failed: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun updateImportedVideoEdits(
+        shortId: String,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        rotateDeg: Int,
+        cropMode: String
+    ) {
+        val ws = getOrLoadWorkspace(shortId)
+        saveProjectWorkspace(
+            ws.copy(
+                importedVideoTrimStartMs = trimStartMs.coerceAtLeast(0L),
+                importedVideoTrimEndMs = trimEndMs.coerceAtLeast(trimStartMs + 300L),
+                importedVideoRotateDeg = ((rotateDeg % 360) + 360) % 360,
+                importedVideoCropMode = cropMode
+            )
+        )
+    }
+
+    fun analyzeImportedVideo(short: ShortProject) {
+        if (_isAnalyzingVideo.value) return
+        val ws = getOrLoadWorkspace(short.id)
+        if (ws.importedVideoFileName.isBlank()) {
+            _toastMessage.value = "Import a video clip first."
+            return
+        }
+        viewModelScope.launch {
+            _isAnalyzingVideo.value = true
+            try {
+                val baseAudit = ws.videoAudit ?: ImportedVideoAudit(
+                    fileName = ws.importedVideoFileName,
+                    durationMs = ws.importedVideoTrimEndMs.coerceAtLeast(5000L),
+                    width = 1280,
+                    height = 720
+                )
+                proAiEngine.analyzeImportedVideo(
+                    fileName = baseAudit.fileName,
+                    durationMs = baseAudit.durationMs,
+                    width = baseAudit.width,
+                    height = baseAudit.height,
+                    associatedScript = short.fullNarrationScript
+                ).onSuccess { audit ->
+                    saveProjectWorkspace(ws.copy(videoAudit = audit))
+                    _toastMessage.value = "Video editorial review ready (${audit.suggestions.size} tips)!"
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Video analysis failed."
+                }
+            } finally {
+                _isAnalyzingVideo.value = false
+            }
+        }
+    }
+
+    fun regenerateSentenceVoiceLine(
+        short: ShortProject,
+        lineIndex: Int,
+        editedText: String,
+        pace: Float,
+        pauseAfterMs: Int
+    ) {
+        if (_isRegeneratingLineIdx.value != null) return
+        val cleanEdited = editedText.trim()
+        if (cleanEdited.isBlank()) {
+            _toastMessage.value = "Enter spoken text for line ${lineIndex + 1}."
+            return
+        }
+        viewModelScope.launch {
+            _isRegeneratingLineIdx.value = lineIndex
+            try {
+                val lines = short.fullNarrationScript
+                    .split(Regex("(?<=[.!?।\\n])\\s+|\\n+"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .toMutableList()
+                if (lines.isEmpty()) lines.add(cleanEdited)
+                val targetIdx = lineIndex.coerceIn(0, lines.lastIndex)
+                lines[targetIdx] = cleanEdited
+
+                val analysis = AutoVoiceRouter.analyzeScript(
+                    scriptText = lines.joinToString("\n"),
+                    category = short.category,
+                    overridesBySpeaker = _voiceOverridesBySpeaker.value,
+                    defaultPauseMs = pauseAfterMs
+                )
+                val castByKey = analysis.characterCast.associateBy { it.normalizedKey }
+                val fallbackAssign = analysis.characterCast.firstOrNull()
+                val linesDir = File(appContext.filesDir, "audio/lines/${short.id}").apply { mkdirs() }
+                val clips = mutableListOf<SkitAudioStitcher.StitchInputClip>()
+
+                for ((idx, lineObj) in analysis.lines.withIndex()) {
+                    val clipFile = File(linesDir, "line_${idx.toString().padStart(3, '0')}.wav")
+                    val assign = castByKey[lineObj.normalizedSpeakerKey] ?: fallbackAssign ?: continue
+                    val mustSynth = idx == targetIdx || !clipFile.exists() || clipFile.length() <= 64L
+                    if (mustSynth) {
+                        val synthRes = neuralVoiceEngine.synthesizeLineToWav(
+                            text = lineObj.ssmlText.ifBlank { lineObj.processedText },
+                            voice = assign.assignedVoice,
+                            languageMix = analysis.languageMix,
+                            emotion = lineObj.emotionCue,
+                            speakingRate = pace.coerceIn(0.85f, 1.25f),
+                            outputFile = clipFile
+                        )
+                        synthRes.getOrElse { err ->
+                            _toastMessage.value = "Line ${idx + 1} voice failed: ${err.localizedMessage}"
+                            return@launch
+                        }
+                    }
+                    clips.add(SkitAudioStitcher.StitchInputClip(lineObj, assign, clipFile))
+                }
+
+                val targetClip = clips.getOrNull(targetIdx)?.wavFile
+                if (targetClip != null && targetClip.exists()) {
+                    playAudioFile(targetClip)
+                }
+
+                val audioDir = File(appContext.filesDir, "audio").apply { mkdirs() }
+                val masterWav = File(audioDir, "voiced_${short.id}_${System.currentTimeMillis()}.wav")
+                val stitched = SkitAudioStitcher.stitchClipsWithTimestamps(
+                    clips = clips,
+                    outputMasterWav = masterWav,
+                    pauseOverrideMs = pauseAfterMs,
+                    isMultiSpeaker = analysis.isMultiSpeaker,
+                    usedProviderSummary = "Gemini Expressive TTS"
+                ).getOrElse { err ->
+                    _toastMessage.value = "Stitch failed: ${err.localizedMessage}"
+                    return@launch
+                }
+
+                val captionsMaps = stitched.captionSegments.take(200).map { seg ->
+                    buildMap<String, Any> {
+                        put("startMs", seg.startMs.coerceAtLeast(0L))
+                        put("endMs", seg.endMs.coerceAtLeast(seg.startMs + 200L))
+                        put("text", seg.text.take(200))
+                        put("accentWord", seg.accentWord.take(60))
+                        if (seg.speaker.isNotBlank()) put("speaker", seg.speaker.take(32))
+                        if (seg.speakerColorHex != 0L) put("speakerColorHex", seg.speakerColorHex)
+                    }
+                }
+                repository.updateShort(
+                    shortId = short.id,
+                    updates = mapOf(
+                        "scriptBody" to lines.joinToString("\n\n").take(25_000),
+                        "captions" to captionsMaps,
+                        "localVoiceoverReady" to true,
+                        "audioFileName" to masterWav.name,
+                        "audioDurationMs" to stitched.totalDurationMs.coerceIn(1000L, 1_200_000L),
+                        "status" to ShortStatus.VOICE_READY.name
+                    )
+                )
+                _toastMessage.value = "Regenerated line ${targetIdx + 1} & updated master audio!"
+            } finally {
+                _isRegeneratingLineIdx.value = null
+            }
         }
     }
 
@@ -757,8 +1601,10 @@ class StudioViewModel(
     fun deleteShort(shortId: String) {
         viewModelScope.launch {
             repository.deleteShort(shortId).onSuccess {
+                workspaceStore.deleteProjectWorkspace(shortId)
+                _workspaceById.value = _workspaceById.value - shortId
                 if (_activeShortId.value == shortId) _activeShortId.value = null
-                _toastMessage.value = "Short deleted"
+                _toastMessage.value = "Project deleted"
             }.onFailure { err ->
                 _toastMessage.value = "Delete failed: ${err.localizedMessage}"
             }
@@ -1325,17 +2171,37 @@ class StudioViewModel(
             val finishedBundles = mutableListOf<RenderedBundle>()
             val voiceFile = resolveShortAudioFile(short)
             val handle = channelHandle.value
+            val ws = getOrLoadWorkspace(short.id)
+            val settings = _workspaceSettings.value
 
             try {
                 for (format in formats) {
+                    var lastCheckpointBucket = -1
                     val result = videoRenderer.renderFormat(
                         short = short,
                         format = format,
                         channelHandle = handle,
                         voiceoverFile = voiceFile,
+                        workspace = ws,
+                        qualityPreset = settings.defaultExportQuality,
+                        fpsPreset = settings.defaultExportFps,
                         onProgress = { pct ->
                             progressMap[format] = pct
                             _exportProgress.value = progressMap.toMap()
+                            val pctInt = (pct * 100).toInt()
+                            val bucket = pctInt / 20
+                            if (bucket > lastCheckpointBucket && pctInt in 10..95) {
+                                lastCheckpointBucket = bucket
+                                val cp = RenderRecoveryCheckpoint(
+                                    shortId = short.id,
+                                    shortTitle = short.title,
+                                    formatName = format.name,
+                                    progressPercent = pctInt,
+                                    savedAtMs = System.currentTimeMillis()
+                                )
+                                _renderCheckpoint.value = cp
+                                workspaceStore.saveRenderCheckpoint(cp)
+                            }
                         }
                     )
                     result.onSuccess { bundle ->
@@ -1366,7 +2232,8 @@ class StudioViewModel(
                 if (finishedBundles.isNotEmpty()) {
                     _recentBundles.value = finishedBundles + _recentBundles.value.take(12)
                     repository.updateShort(short.id, mapOf("status" to ShortStatus.EXPORTED.name))
-                    _toastMessage.value = "Prepared ${finishedBundles.size} YouTube format(s) + SRT/VTT captions!"
+                    dismissRenderCheckpoint()
+                    _toastMessage.value = "Prepared ${finishedBundles.size} ${settings.defaultExportQuality.label} MP4 + SRT/VTT!"
                 }
             } finally {
                 _isExporting.value = false
@@ -1379,7 +2246,8 @@ class StudioViewModel(
         viewModelScope.launch {
             _isCheckingCopyright.value = true
             try {
-                copyrightService.checkBeforePublish(short).onSuccess { report ->
+                val ws = getOrLoadWorkspace(short.id)
+                copyrightService.checkBeforePublish(short, ws).onSuccess { report ->
                     _copyrightReport.value = report
                     _toastMessage.value = "Copyright scan: ${report.safetyScore}/100 (${report.riskLevel} risk)"
                 }.onFailure { err ->
@@ -1505,7 +2373,155 @@ class StudioViewModel(
         _toastMessage.value = "YouTube channel disconnected"
     }
 
-    fun uploadShortToYouTube(short: ShortProject, privacyStatus: String = "private") {
+    fun updateThumbnailConfig(shortId: String, config: ThumbnailConfig) {
+        val ws = getOrLoadWorkspace(shortId)
+        saveProjectWorkspace(ws.copy(thumbnailConfig = config))
+    }
+
+    fun importThumbnailSubjectFromUri(shortId: String, uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val imgDir = File(appContext.filesDir, "images").apply { mkdirs() }
+                val fileName = "thumb_subj_${shortId}_${System.currentTimeMillis()}.jpg"
+                val dest = File(imgDir, fileName)
+                appContext.contentResolver.openInputStream(uri)?.use { inp ->
+                    dest.outputStream().use { out -> inp.copyTo(out) }
+                } ?: throw IllegalStateException("Unable to read selected image.")
+                val ws = getOrLoadWorkspace(shortId)
+                saveProjectWorkspace(ws.copy(thumbnailConfig = ws.thumbnailConfig.copy(subjectImageFileName = fileName)))
+                _toastMessage.value = "Thumbnail subject photo updated!"
+            } catch (e: Exception) {
+                _toastMessage.value = "Photo import failed: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun generateThumbnailPng(short: ShortProject, config: ThumbnailConfig) {
+        if (_isGeneratingThumbnail.value) return
+        viewModelScope.launch {
+            _isGeneratingThumbnail.value = true
+            try {
+                updateThumbnailConfig(short.id, config)
+                ThumbnailGenerator.generateThumbnailPng(
+                    context = appContext,
+                    short = short,
+                    config = config,
+                    saveToGallery = true
+                ).onSuccess { file ->
+                    _lastThumbnailFile.value = file
+                    _toastMessage.value = "1280×720 Thumbnail saved to Pictures/NewsReelStudio!"
+                }.onFailure { err ->
+                    _toastMessage.value = "Thumbnail error: ${err.localizedMessage}"
+                }
+            } finally {
+                _isGeneratingThumbnail.value = false
+            }
+        }
+    }
+
+    fun addCalendarEntry(title: String, languageLabel: String, dateLabel: String, shortId: String) {
+        val entry = ContentCalendarEntry(
+            id = "cal_${System.currentTimeMillis()}",
+            title = title,
+            languageLabel = languageLabel,
+            scheduledDateLabel = dateLabel,
+            statusLabel = "Planned",
+            shortId = shortId
+        )
+        val next = (listOf(entry) + _calendarEntries.value).take(60)
+        _calendarEntries.value = next
+        workspaceStore.saveCalendarEntries(next)
+        _toastMessage.value = "Added to upload planner!"
+    }
+
+    fun toggleCalendarStatus(entryId: String) {
+        val next = _calendarEntries.value.map { e ->
+            if (e.id == entryId) {
+                val nextStatus = when (e.statusLabel) {
+                    "Planned" -> "Scheduled"
+                    "Scheduled" -> "Published"
+                    else -> "Planned"
+                }
+                e.copy(statusLabel = nextStatus)
+            } else e
+        }
+        _calendarEntries.value = next
+        workspaceStore.saveCalendarEntries(next)
+    }
+
+    fun deleteCalendarEntry(entryId: String) {
+        val next = _calendarEntries.value.filterNot { it.id == entryId }
+        _calendarEntries.value = next
+        workspaceStore.saveCalendarEntries(next)
+    }
+
+    fun addAbExperiment(shortId: String, variantA: String, variantB: String, notes: String) {
+        val exp = AbExperiment(
+            id = "ab_${System.currentTimeMillis()}",
+            shortId = shortId,
+            variantATitle = variantA,
+            variantBTitle = variantB,
+            notes = notes,
+            winnerLabel = "Pending"
+        )
+        val next = (listOf(exp) + _abExperiments.value).take(40)
+        _abExperiments.value = next
+        workspaceStore.saveAbExperiments(next)
+        _toastMessage.value = "Logged A/B title experiment!"
+    }
+
+    fun setAbExperimentWinner(expId: String, winnerLabel: String) {
+        val next = _abExperiments.value.map {
+            if (it.id == expId) it.copy(winnerLabel = winnerLabel) else it
+        }
+        _abExperiments.value = next
+        workspaceStore.saveAbExperiments(next)
+    }
+
+    fun onYouTubeAnalyticsAuthorized(token: String) {
+        if (token.isBlank()) {
+            _toastMessage.value = "YouTube Analytics authorization returned no token."
+            return
+        }
+        youTubeAnalyticsToken = token
+        refreshYouTubeAnalytics()
+    }
+
+    fun refreshYouTubeAnalytics() {
+        val token = youTubeAnalyticsToken
+        if (token.isNullOrBlank()) {
+            _toastMessage.value = "Connect YouTube Analytics first."
+            return
+        }
+        if (_isLoadingYouTubeAnalytics.value) return
+        viewModelScope.launch {
+            _isLoadingYouTubeAnalytics.value = true
+            try {
+                youTubeUploadService.fetchChannelAnalytics(token)
+                    .onSuccess { stats ->
+                        _youTubeAnalytics.value = stats
+                        _toastMessage.value = "Loaded live analytics for ${stats.title}"
+                    }
+                    .onFailure { err ->
+                        val apiErr = err as? com.example.data.YouTubeApiException
+                        if (apiErr?.httpCode == 401 || apiErr?.reason.equals("insufficientPermissions", ignoreCase = true)) {
+                            youTubeAnalyticsToken = null
+                        }
+                        _toastMessage.value = err.localizedMessage ?: "Failed to load YouTube Analytics."
+                    }
+            } finally {
+                _isLoadingYouTubeAnalytics.value = false
+            }
+        }
+    }
+
+    fun uploadShortToYouTube(
+        short: ShortProject,
+        privacyStatus: String = "private",
+        publishAtIsoUtc: String? = null,
+        includeCaptions: Boolean = false,
+        includeThumbnail: Boolean = false
+    ) {
         val token = youTubeAccessToken
         if (token.isNullOrBlank()) {
             _youTubeError.value = "Connect your YouTube channel first."
@@ -1522,6 +2538,8 @@ class StudioViewModel(
                 var mp4File = _recentBundles.value
                     .firstOrNull { it.format == targetFmt && it.mp4File.exists() }
                     ?.mp4File
+                val ws = getOrLoadWorkspace(short.id)
+                val settings = _workspaceSettings.value
 
                 if (mp4File == null) {
                     _toastMessage.value = "Rendering ${targetFmt.ratioLabel} video before upload…"
@@ -1530,6 +2548,9 @@ class StudioViewModel(
                         format = targetFmt,
                         channelHandle = channelHandle.value,
                         voiceoverFile = resolveShortAudioFile(short),
+                        workspace = ws,
+                        qualityPreset = settings.defaultExportQuality,
+                        fpsPreset = settings.defaultExportFps,
                         onProgress = { pct ->
                             _youTubeUploadProgress.value = (pct * 0.45f).coerceIn(0.05f, 0.45f)
                         }
@@ -1551,16 +2572,34 @@ class StudioViewModel(
                     videoFile = mp4File,
                     short = short,
                     privacyStatus = privacyStatus,
+                    publishAtIsoUtc = publishAtIsoUtc,
                     onProgress = { pct ->
-                        _youTubeUploadProgress.value = 0.5f + (pct * 0.5f)
+                        _youTubeUploadProgress.value = 0.5f + (pct * 0.42f)
                     }
                 )
                 uploadResult.onSuccess { res ->
+                    val warnings = mutableListOf<String>()
+                    if (includeCaptions && short.captions.isNotEmpty()) {
+                        val srtText = YouTubeVideoRenderer.buildSrt(short.captions)
+                        val langCode = if (short.languageEnum == NewsLanguage.ENGLISH) "en" else "ta"
+                        youTubeUploadService.uploadCaptionsSrt(token, res.videoId, srtText, langCode)
+                            .onFailure { warnings += "Captions upload skipped (${it.localizedMessage})" }
+                    }
+                    val thumbFile = _lastThumbnailFile.value
+                    if (includeThumbnail && thumbFile != null && thumbFile.exists()) {
+                        youTubeUploadService.uploadThumbnail(token, res.videoId, thumbFile)
+                            .onFailure { warnings += "Thumbnail set skipped (${it.localizedMessage})" }
+                    }
+
                     _lastYouTubeUpload.value = res
                     _youTubeError.value = null
                     _youTubeUploadProgress.value = 1f
                     repository.updateShort(short.id, mapOf("status" to ShortStatus.EXPORTED.name))
-                    _toastMessage.value = "Uploaded to YouTube (${res.privacyStatus})!"
+                    _toastMessage.value = if (warnings.isEmpty()) {
+                        "Uploaded to YouTube (${res.privacyStatus})!"
+                    } else {
+                        "Video uploaded! Note: ${warnings.joinToString("; ")}"
+                    }
                 }.onFailure { err ->
                     val msg = err.localizedMessage ?: "Upload failed."
                     _youTubeError.value = msg

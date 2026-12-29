@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -14,8 +15,10 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
@@ -57,6 +60,9 @@ class YouTubeVideoRenderer(private val context: Context) {
         format: YouTubeFormat,
         channelHandle: String,
         voiceoverFile: File?,
+        workspace: ProjectWorkspaceData? = null,
+        qualityPreset: ExportQualityPreset = ExportQualityPreset.RES_1080P,
+        fpsPreset: ExportFpsPreset = ExportFpsPreset.FPS_30,
         onProgress: (Float) -> Unit = {}
     ): Result<RenderedBundle> = withContext(Dispatchers.Default) {
         try {
@@ -77,15 +83,14 @@ class YouTubeVideoRenderer(private val context: Context) {
             vttFile.writeText(buildVtt(short.captions))
             metaFile.writeText(buildMetadataText(short))
 
-            // Use safe broadcast encoder dimensions (even integers, capped cleanly for reliable emulator encoding)
-            val (renderW, renderH) = resolveRenderSize(format)
-            val fps = 24
+            val (renderW, renderH) = resolveRenderSize(format, qualityPreset)
+            val fps = fpsPreset.fps.coerceIn(24, 60)
             val baseDurationMs = maxOf(
-                short.audioDurationMs.coerceIn(6_000L, 60_000L),
-                short.captions.lastOrNull()?.endMs?.coerceIn(6_000L, 60_000L) ?: 15_000L
+                short.audioDurationMs.coerceIn(6_000L, 960_000L),
+                short.captions.lastOrNull()?.endMs?.coerceIn(6_000L, 960_000L) ?: 15_000L
             )
             val speed = short.editConfig.playbackSpeed.coerceIn(0.75, 1.5)
-            val effectiveDurationMs = (baseDurationMs / speed).toLong().coerceIn(5_000L, 60_000L)
+            val effectiveDurationMs = (baseDurationMs / speed).toLong().coerceIn(5_000L, 960_000L)
             val totalFrames = ((effectiveDurationMs / 1000.0) * fps).toInt().coerceAtLeast(24)
 
             val bgBitmap = loadBackgroundBitmap(
@@ -97,6 +102,19 @@ class YouTubeVideoRenderer(private val context: Context) {
             val slideshowBitmaps = if (short.editConfig.slideshowEnabled) {
                 short.editConfig.slideshowImageList.mapNotNull { loadSafeImageBitmap(it, renderW, renderH) }
             } else emptyList()
+            val sceneBitmapsByName = mutableMapOf<String, Bitmap>()
+            workspace?.storyboard.orEmpty().forEach { sc ->
+                if (sc.localImageFileName.isNotBlank() && sc.localImageFileName !in sceneBitmapsByName) {
+                    loadSafeImageBitmap(sc.localImageFileName, renderW, renderH)?.let {
+                        sceneBitmapsByName[sc.localImageFileName] = it
+                    }
+                }
+            }
+            val importedVideoFrames = extractImportedVideoFrames(
+                workspace = workspace,
+                targetW = renderW,
+                targetH = renderH
+            )
             val brandLogoBitmap = if (short.editConfig.brandWatermarkEnabled && short.editConfig.brandLogoFileName.isNotBlank()) {
                 loadSafeImageBitmap(short.editConfig.brandLogoFileName, 96, 96)
             } else null
@@ -120,12 +138,16 @@ class YouTubeVideoRenderer(private val context: Context) {
                     width = renderW,
                     height = renderH,
                     fps = fps,
+                    bitrateBps = qualityPreset.bitrateBps,
                     totalFrames = totalFrames,
                     short = short,
                     format = format,
                     channelHandle = channelHandle,
+                    workspace = workspace,
                     bgBitmap = bgBitmap,
                     slideshowBitmaps = slideshowBitmaps,
+                    sceneBitmapsByName = sceneBitmapsByName,
+                    importedVideoFrames = importedVideoFrames,
                     brandLogoBitmap = brandLogoBitmap,
                     displayTypeface = displayTypeface,
                     bodyTypeface = bodyTypeface,
@@ -137,6 +159,8 @@ class YouTubeVideoRenderer(private val context: Context) {
             } finally {
                 bgBitmap?.recycle()
                 slideshowBitmaps.forEach { it.recycle() }
+                sceneBitmapsByName.values.forEach { it.recycle() }
+                importedVideoFrames.forEach { it.recycle() }
                 brandLogoBitmap?.recycle()
                 if (tempAacFile.exists()) runCatching { tempAacFile.delete() }
             }
@@ -168,13 +192,81 @@ class YouTubeVideoRenderer(private val context: Context) {
         }
     }
 
-    private fun resolveRenderSize(format: YouTubeFormat): Pair<Int, Int> {
-        // Use crisp 720p-class dimensions that encode reliably on both devices and emulators
-        return when (format) {
-            YouTubeFormat.SHORTS_9_16 -> 720 to 1280
-            YouTubeFormat.LANDSCAPE_16_9 -> 1280 to 720
-            YouTubeFormat.SQUARE_1_1 -> 720 to 720
-            YouTubeFormat.PORTRAIT_4_5 -> 720 to 900
+    private fun resolveRenderSize(format: YouTubeFormat, qualityPreset: ExportQualityPreset): Pair<Int, Int> {
+        val shortSideTarget = qualityPreset.maxShortSide.coerceIn(720, 2160)
+        val (idealW, idealH) = when (format) {
+            YouTubeFormat.SHORTS_9_16 -> shortSideTarget to (shortSideTarget * 16 / 9)
+            YouTubeFormat.LANDSCAPE_16_9 -> (shortSideTarget * 16 / 9) to shortSideTarget
+            YouTubeFormat.SQUARE_1_1 -> shortSideTarget to shortSideTarget
+            YouTubeFormat.PORTRAIT_4_5 -> shortSideTarget to (shortSideTarget * 5 / 4)
+        }
+        val (maxW, maxH) = queryMaxAvcEncoderSize()
+        val scale = minOf(
+            1.0f,
+            maxW.toFloat() / idealW.toFloat(),
+            maxH.toFloat() / idealH.toFloat()
+        )
+        val finalW = ((idealW * scale).toInt() and 1.inv()).coerceAtLeast(480)
+        val finalH = ((idealH * scale).toInt() and 1.inv()).coerceAtLeast(480)
+        return finalW to finalH
+    }
+
+    private fun queryMaxAvcEncoderSize(): Pair<Int, Int> {
+        return runCatching {
+            val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            val avcCaps = infos.firstOrNull {
+                it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) }
+            }?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities
+            val w = avcCaps?.supportedWidths?.upper ?: 1920
+            val h = avcCaps?.supportedHeights?.upper ?: 1920
+            w.coerceIn(720, 3840) to h.coerceIn(720, 3840)
+        }.getOrDefault(1920 to 1920)
+    }
+
+    private fun extractImportedVideoFrames(
+        workspace: ProjectWorkspaceData?,
+        targetW: Int,
+        targetH: Int
+    ): List<Bitmap> {
+        val fileName = workspace?.importedVideoFileName.orEmpty()
+        if (fileName.isBlank()) return emptyList()
+        val videosDir = File(context.filesDir, "videos")
+        val file = File(videosDir, File(fileName).name)
+        val safe = runCatching {
+            file.canonicalPath.startsWith(videosDir.canonicalPath + File.separator)
+        }.getOrDefault(false)
+        if (!safe || !file.exists()) return emptyList()
+
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(file.absolutePath)
+            val rawDur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5000L
+            val startMs = (workspace?.importedVideoTrimStartMs ?: 0L).coerceIn(0L, (rawDur - 500L).coerceAtLeast(0L))
+            val endCfg = workspace?.importedVideoTrimEndMs ?: 0L
+            val endMs = if (endCfg > startMs + 400L) endCfg.coerceAtMost(rawDur) else rawDur
+            val span = (endMs - startMs).coerceAtLeast(500L)
+            val sampleCount = 10
+            val rotDeg = (workspace?.importedVideoRotateDeg ?: 0).toFloat()
+            val frames = mutableListOf<Bitmap>()
+            for (i in 0 until sampleCount) {
+                val tsUs = (startMs + (span * i) / sampleCount.coerceAtLeast(1)) * 1000L
+                val bmp = mmr.getFrameAtTime(tsUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                val rotated = if (rotDeg != 0f) {
+                    val m = Matrix().apply { postRotate(rotDeg) }
+                    Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true).also {
+                        if (it != bmp) bmp.recycle()
+                    }
+                } else bmp
+                val scaled = Bitmap.createScaledBitmap(rotated, targetW, targetH, true)
+                if (scaled != rotated) rotated.recycle()
+                frames.add(scaled)
+            }
+            frames
+        } catch (e: Exception) {
+            Log.w(TAG, "extractImportedVideoFrames skipped: ${e.message}")
+            emptyList()
+        } finally {
+            runCatching { mmr.release() }
         }
     }
 
@@ -246,12 +338,16 @@ class YouTubeVideoRenderer(private val context: Context) {
         width: Int,
         height: Int,
         fps: Int,
+        bitrateBps: Int,
         totalFrames: Int,
         short: ShortProject,
         format: YouTubeFormat,
         channelHandle: String,
+        workspace: ProjectWorkspaceData?,
         bgBitmap: Bitmap?,
         slideshowBitmaps: List<Bitmap>,
+        sceneBitmapsByName: Map<String, Bitmap>,
+        importedVideoFrames: List<Bitmap>,
         brandLogoBitmap: Bitmap?,
         displayTypeface: Typeface,
         bodyTypeface: Typeface,
@@ -264,7 +360,7 @@ class YouTubeVideoRenderer(private val context: Context) {
         val safeH = height and 1.inv()
 
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val primaryBitrate = 3_000_000
+        val primaryBitrate = bitrateBps.coerceIn(2_500_000, 14_000_000)
         try {
             val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, safeW, safeH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -277,8 +373,8 @@ class YouTubeVideoRenderer(private val context: Context) {
             Log.w(TAG, "Primary AVC configure failed, retrying baseline bitrate: ${firstErr.message}")
             val fallbackFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, safeW, safeH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 1_800_000)
-                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_BIT_RATE, 2_200_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps.coerceAtMost(30))
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             }
             encoder.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -377,8 +473,11 @@ class YouTubeVideoRenderer(private val context: Context) {
                     short = short,
                     format = format,
                     channelHandle = channelHandle,
+                    workspace = workspace,
                     bgBitmap = bgBitmap,
                     slideshowBitmaps = slideshowBitmaps,
+                    sceneBitmapsByName = sceneBitmapsByName,
+                    importedVideoFrames = importedVideoFrames,
                     brandLogoBitmap = brandLogoBitmap,
                     displayTypeface = displayTypeface,
                     bodyTypeface = bodyTypeface,
@@ -516,8 +615,11 @@ class YouTubeVideoRenderer(private val context: Context) {
         short: ShortProject,
         format: YouTubeFormat,
         channelHandle: String,
+        workspace: ProjectWorkspaceData?,
         bgBitmap: Bitmap?,
         slideshowBitmaps: List<Bitmap>,
+        sceneBitmapsByName: Map<String, Bitmap>,
+        importedVideoFrames: List<Bitmap>,
         brandLogoBitmap: Bitmap?,
         displayTypeface: Typeface,
         bodyTypeface: Typeface,
@@ -527,38 +629,71 @@ class YouTubeVideoRenderer(private val context: Context) {
         val accentHex = config.accentColorEnum.hex.toInt()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // Pick active scene bitmap when multi-scene slideshow is enabled
-        val activeBgBitmap = if (slideshowBitmaps.isNotEmpty()) {
-            val segIdx = short.captions.indexOfFirst { timeMs in it.startMs..it.endMs }
-            val fallbackIdx = (progress * slideshowBitmaps.size).toInt()
-            val idx = (if (segIdx >= 0) segIdx else fallbackIdx).coerceAtLeast(0) % slideshowBitmaps.size
-            slideshowBitmaps[idx]
-        } else bgBitmap
+        val storyboard = workspace?.storyboard.orEmpty()
+        val activeScene: StoryboardScene? = if (storyboard.isNotEmpty()) {
+            val scIdx = (progress * storyboard.size).toInt().coerceIn(0, storyboard.lastIndex)
+            storyboard[scIdx]
+        } else null
+        val activeSlide: PresentationSlide? = activeScene?.slideId?.takeIf { it.isNotBlank() }?.let { sId ->
+            workspace?.slides.orEmpty().firstOrNull { it.id == sId }
+        }
+        val sceneCount = storyboard.size.coerceAtLeast(1)
+        val sceneProgress = ((progress * sceneCount) % 1f).coerceIn(0f, 1f)
 
-        // 1. Background image with Scene Motion
+        val activeVideoBitmap = if (importedVideoFrames.isNotEmpty()) {
+            val vIdx = (progress * importedVideoFrames.size).toInt().coerceIn(0, importedVideoFrames.lastIndex)
+            importedVideoFrames[vIdx]
+        } else null
+
+        val activeBgBitmap = activeScene?.localImageFileName?.let { sceneBitmapsByName[it] }
+            ?: activeVideoBitmap
+            ?: if (slideshowBitmaps.isNotEmpty()) {
+                val segIdx = short.captions.indexOfFirst { timeMs in it.startMs..it.endMs }
+                val fallbackIdx = (progress * slideshowBitmaps.size).toInt()
+                val idx = (if (segIdx >= 0) segIdx else fallbackIdx).coerceAtLeast(0) % slideshowBitmaps.size
+                slideshowBitmaps[idx]
+            } else bgBitmap
+
+        // 1. Background image/video respecting Storyboard imagePosition & Scene Motion
         canvas.drawColor(Color.parseColor("#0B0E14"))
+        val posMode = activeScene?.imagePosition ?: ImagePositionMode.FULL_SCREEN
         if (activeBgBitmap != null) {
-            val scale = when (config.motionEnum) {
-                SceneMotion.KEN_BURNS_ZOOM -> 1.0f + 0.10f * progress
-                SceneMotion.PAN_DRIFT -> 1.12f
+            val activeMotion = activeScene?.cameraMotion ?: config.motionEnum
+            val scale = when (activeMotion) {
+                SceneMotion.KEN_BURNS_ZOOM -> 1.0f + 0.10f * sceneProgress
+                SceneMotion.PAN_DRIFT -> 1.10f
                 SceneMotion.PULSE_BEATS -> 1.04f + 0.03f * abs(sin(timeMs / 420.0)).toFloat()
                 SceneMotion.STATIC_CLEAN -> 1.0f
             }
-            val dx = when (config.motionEnum) {
-                SceneMotion.PAN_DRIFT -> (-width * 0.06f) + (width * 0.12f * progress)
+            val dx = when (activeMotion) {
+                SceneMotion.PAN_DRIFT -> (-width * 0.05f) + (width * 0.10f * sceneProgress)
                 else -> 0f
             }
-            val dstW = width * scale
-            val dstH = height * scale
-            val left = (width - dstW) / 2f + dx
-            val top = (height - dstH) / 2f
+            val targetBox = when (posMode) {
+                ImagePositionMode.FULL_SCREEN -> RectF(0f, 0f, width.toFloat(), height.toFloat())
+                ImagePositionMode.TOP, ImagePositionMode.IMAGE_WITH_EXPLANATION ->
+                    RectF(width * 0.04f, height * 0.11f, width * 0.96f, height * 0.50f)
+                ImagePositionMode.CENTER ->
+                    RectF(width * 0.06f, height * 0.24f, width * 0.94f, height * 0.64f)
+                ImagePositionMode.SPLIT_SCREEN ->
+                    RectF(width * 0.03f, height * 0.14f, width * 0.49f, height * 0.72f)
+                ImagePositionMode.PICTURE_IN_PICTURE ->
+                    RectF(0f, 0f, width.toFloat(), height.toFloat())
+            }
+            canvas.save()
+            canvas.clipRect(targetBox)
+            val dstW = targetBox.width() * scale
+            val dstH = targetBox.height() * scale
+            val left = targetBox.centerX() - dstW / 2f + dx
+            val top = targetBox.centerY() - dstH / 2f
             canvas.drawBitmap(activeBgBitmap, null, RectF(left, top, left + dstW, top + dstH), paint)
+            canvas.restore()
         }
 
         // Subtle atmospheric gradient scrim for crisp legibility
         paint.shader = LinearGradient(
             0f, 0f, 0f, height.toFloat(),
-            intArrayOf(Color.argb(190, 8, 11, 18), Color.argb(115, 11, 14, 20), Color.argb(235, 8, 11, 18)),
+            intArrayOf(Color.argb(185, 8, 11, 18), Color.argb(105, 11, 14, 20), Color.argb(232, 8, 11, 18)),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -604,6 +739,15 @@ class YouTubeVideoRenderer(private val context: Context) {
             badgeText
         )
 
+        if (activeScene?.isAiReconstruction == true) {
+            MotionGraphicsRenderer.drawAiReconstructionBadge(
+                canvas = canvas,
+                width = width,
+                topY = badgeRect.bottom + height * 0.012f,
+                bodyTypeface = bodyTypeface
+            )
+        }
+
         val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(220, 245, 247, 250)
             textSize = min(width, height) * 0.028f
@@ -620,29 +764,93 @@ class YouTubeVideoRenderer(private val context: Context) {
             canvas.drawBitmap(brandLogoBitmap, null, logoRect, paint)
         }
 
-        // 3. Layout-specific headline card
+        // 2b. Render active Presentation Slide or 2D/3D Motion Graphics overlay when configured in Storyboard
+        if (activeSlide != null ||
+            activeScene?.visualType == StoryboardVisualType.GLOBE_MAP_3D ||
+            activeScene?.visualType == StoryboardVisualType.ANIMATION_2D
+        ) {
+            val graphicRect = when (posMode) {
+                ImagePositionMode.SPLIT_SCREEN -> RectF(width * 0.51f, height * 0.16f, width - pad, height * 0.56f)
+                ImagePositionMode.IMAGE_WITH_EXPLANATION -> RectF(pad, height * 0.52f, width - pad, height * 0.72f)
+                else -> RectF(pad, height * 0.24f, width - pad, height * 0.56f)
+            }
+            when {
+                activeScene?.visualType == StoryboardVisualType.GLOBE_MAP_3D && activeSlide == null -> {
+                    MotionGraphicsRenderer.drawAnimatedMapRadar(
+                        canvas = canvas,
+                        bounds = graphicRect,
+                        locationLabel = activeScene.visualPromptOrQuery.ifBlank { short.category },
+                        points = listOf(activeScene.narrationText.take(100)),
+                        progress = sceneProgress,
+                        accent = accentHex,
+                        bodyTypeface = bodyTypeface,
+                        tamilTypeface = tamilTypeface
+                    )
+                }
+                activeScene?.visualType == StoryboardVisualType.ANIMATION_2D && activeSlide == null -> {
+                    MotionGraphicsRenderer.drawMotion2DCallout(
+                        canvas = canvas,
+                        bounds = graphicRect,
+                        title = activeScene.visualPromptOrQuery.ifBlank { short.category.uppercase() },
+                        body = activeScene.narrationText.take(130),
+                        progress = sceneProgress,
+                        accent = accentHex,
+                        displayTypeface = displayTypeface,
+                        tamilTypeface = tamilTypeface
+                    )
+                }
+                activeSlide != null -> {
+                    PresentationSlideEngine.drawSlide(
+                        canvas = canvas,
+                        bounds = graphicRect,
+                        slide = activeSlide,
+                        progress = sceneProgress,
+                        displayTypeface = displayTypeface,
+                        bodyTypeface = bodyTypeface,
+                        tamilTypeface = tamilTypeface
+                    )
+                }
+            }
+        } else if (posMode == ImagePositionMode.PICTURE_IN_PICTURE && activeBgBitmap != null) {
+            val pipW = width * 0.32f
+            val pipH = height * 0.22f
+            val pipRect = RectF(width - pad - pipW, height * 0.13f, width - pad, height * 0.13f + pipH)
+            val pipBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 4f
+                color = accentHex
+            }
+            canvas.drawBitmap(activeBgBitmap, null, pipRect, paint)
+            canvas.drawRect(pipRect, pipBorder)
+        }
+
+        // 3. Layout-specific headline card (pushed up slightly when a chart/slide occupies center)
+        val hasCenterGraphic = activeSlide != null ||
+            activeScene?.visualType == StoryboardVisualType.GLOBE_MAP_3D ||
+            activeScene?.visualType == StoryboardVisualType.ANIMATION_2D
         val headlineText = short.thumbnailHook.ifBlank { short.title }
         val headlinePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = min(width, height) * (if (format == YouTubeFormat.LANDSCAPE_16_9) 0.068f else 0.062f)
+            textSize = min(width, height) * (if (format == YouTubeFormat.LANDSCAPE_16_9) 0.062f else 0.056f)
             typeface = if (headlineText.containsTamilScript()) tamilTypeface else displayTypeface
         }
-        val headlineTop = when (config.layoutEnum) {
-            VideoLayoutStyle.SPLIT_HEADLINE -> height * 0.14f
-            VideoLayoutStyle.TICKER_BROADCAST -> height * 0.13f
-            VideoLayoutStyle.FULL_CINEMATIC -> height * 0.19f
-            VideoLayoutStyle.MINIMAL_CARD -> height * 0.22f
+        val headlineTop = when {
+            hasCenterGraphic -> height * 0.125f
+            config.layoutEnum == VideoLayoutStyle.SPLIT_HEADLINE -> height * 0.14f
+            config.layoutEnum == VideoLayoutStyle.TICKER_BROADCAST -> height * 0.13f
+            config.layoutEnum == VideoLayoutStyle.FULL_CINEMATIC -> height * 0.19f
+            else -> height * 0.22f
         }
         val headlineLayout = StaticLayout.Builder.obtain(
             headlineText, 0, headlineText.length, headlinePaint, (width - pad * 2).toInt().coerceAtLeast(120)
-        ).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(3).build()
+        ).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(2).build()
 
         canvas.save()
         canvas.translate(pad, headlineTop)
         headlineLayout.draw(canvas)
         canvas.restore()
 
-        // 4. Active Caption Segment with Animation
+        // 4. Active Caption Segment with Animation, Position & Font Style
         val seg = short.captions.firstOrNull { it.text.isNotBlank() && timeMs in it.startMs..it.endMs }
             ?: short.captions.lastOrNull { it.text.isNotBlank() }
         if (seg != null) {
@@ -670,18 +878,23 @@ class YouTubeVideoRenderer(private val context: Context) {
                 else -> 255
             }
 
-            val captionCenterY = height * (if (config.layoutEnum == VideoLayoutStyle.FULL_CINEMATIC) 0.62f else 0.56f)
+            val capPos = workspace?.captionPosition ?: CaptionPosition.BOTTOM
+            val captionCenterY = when (capPos) {
+                CaptionPosition.TOP -> height * 0.27f
+                CaptionPosition.CENTER -> height * 0.50f
+                CaptionPosition.BOTTOM -> height * (if (hasCenterGraphic) 0.65f else if (config.layoutEnum == VideoLayoutStyle.FULL_CINEMATIC) 0.62f else 0.58f)
+            }
             val captionCardW = width - pad * 1.8f
             val cardRect = RectF(
                 (width - captionCardW) / 2f,
-                captionCenterY - height * 0.12f,
+                captionCenterY - height * 0.105f,
                 (width + captionCardW) / 2f,
-                captionCenterY + height * 0.12f
+                captionCenterY + height * 0.105f
             )
 
             if (config.layoutEnum != VideoLayoutStyle.FULL_CINEMATIC) {
                 val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(195, 19, 24, 34)
+                    color = Color.argb(200, 19, 24, 34)
                 }
                 canvas.drawRoundRect(cardRect, 24f, 24f, cardBg)
                 val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -693,11 +906,16 @@ class YouTubeVideoRenderer(private val context: Context) {
                 canvas.drawRoundRect(cardRect, 24f, 24f, borderPaint)
             }
 
+            val chosenCapTypeface = when {
+                captionDisplayText.containsTamilScript() -> tamilTypeface
+                workspace?.captionFontStyle == CaptionFontStyle.BROADCAST_BOLD -> displayTypeface
+                else -> bodyTypeface
+            }
             val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = accentHex
                 alpha = alphaCap
-                textSize = min(width, height) * 0.050f * config.captionScale.toFloat()
-                typeface = if (captionDisplayText.containsTamilScript()) tamilTypeface else bodyTypeface
+                textSize = min(width, height) * 0.048f * config.captionScale.toFloat()
+                typeface = chosenCapTypeface
             }
             val capLayout = StaticLayout.Builder.obtain(
                 captionDisplayText,

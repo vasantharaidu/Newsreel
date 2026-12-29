@@ -32,10 +32,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
@@ -46,6 +49,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.ViewQuilt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,20 +93,30 @@ import androidx.compose.ui.unit.dp
 import com.example.data.BackgroundPreset
 import com.example.data.CaptionAccentColor
 import com.example.data.CaptionAnimation
+import com.example.data.CaptionFontStyle
+import com.example.data.CaptionPosition
 import com.example.data.CaptionSegment
 import com.example.data.ColorFilterPreset
 import com.example.data.MusicTrack
 import com.example.data.NewsTemplate
+import com.example.data.PresentationSlide
+import com.example.data.ProjectWorkspaceData
 import com.example.data.SafeRealPhoto
 import com.example.data.SceneMotion
 import com.example.data.ShortProject
+import com.example.data.StoryboardScene
+import com.example.data.StructuredEightPartScript
 import com.example.data.TransitionStyle
 import com.example.data.UiState
 import com.example.data.VideoEditConfig
 import com.example.data.VideoLayoutStyle
 import com.example.data.YouTubeFormat
 import coil.compose.AsyncImage
+import com.example.ui.components.EightPartScriptEditorSection
+import com.example.ui.components.ImportedVideoSection
+import com.example.ui.components.PresentationSlidesSection
 import com.example.ui.components.ProTimelineEditor
+import com.example.ui.components.StoryboardDirectorSection
 import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.VideoFramePreview
 import com.example.ui.components.presetDrawableRes
@@ -126,10 +141,13 @@ private data class EditorSnapshot(
 @Composable
 fun ShortEditorScreen(
     activeShort: ShortProject?,
+    workspace: ProjectWorkspaceData,
     channelHandle: String,
     isPreviewingMusic: Boolean,
     safePhotosState: UiState<List<SafeRealPhoto>>,
     isApplyingSafePhoto: Boolean,
+    isGeneratingStoryboard: Boolean,
+    isAnalyzingVideo: Boolean,
     onUpdateEditConfig: (String, VideoEditConfig) -> Unit,
     onSaveContent: (
         shortId: String,
@@ -141,6 +159,17 @@ fun ShortEditorScreen(
         preset: BackgroundPreset,
         captions: List<CaptionSegment>
     ) -> Unit,
+    onUpdateCaptionStyling: (String, CaptionPosition, CaptionFontStyle) -> Unit,
+    onSaveEightPartScript: (ShortProject, StructuredEightPartScript) -> Unit,
+    onSaveVersionSnapshot: (ShortProject, String) -> Unit,
+    onGenerateStoryboard: (ShortProject) -> Unit,
+    onApproveStoryboard: (String, Boolean) -> Unit,
+    onUpdateStoryboardScene: (String, StoryboardScene) -> Unit,
+    onUpsertSlide: (String, PresentationSlide) -> Unit,
+    onDeleteSlide: (String, String) -> Unit,
+    onImportUserVideo: (String, Uri) -> Unit,
+    onUpdateImportedVideoEdits: (String, Long, Long, Int, String) -> Unit,
+    onAnalyzeImportedVideo: (ShortProject) -> Unit,
     onToggleMusicPreview: (MusicTrack, Float) -> Unit,
     onImportCustomMusic: (String, VideoEditConfig, android.net.Uri) -> Unit,
     onImportCustomImage: (String, VideoEditConfig, android.net.Uri) -> Unit,
@@ -340,6 +369,14 @@ fun ShortEditorScreen(
         }
     }
 
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onImportUserVideo(activeShort.id, uri)
+        }
+    }
+
     var viewerQuestionInput by remember(activeShort.id, activeShort.editConfig.viewerQuestion) {
         mutableStateOf(editConfig.viewerQuestion)
     }
@@ -382,7 +419,11 @@ fun ShortEditorScreen(
         "Motion" to Icons.Filled.Animation,
         "Style" to Icons.Filled.Palette,
         "Audio" to Icons.Filled.Tune,
-        "Script" to Icons.Filled.Edit
+        "Script" to Icons.Filled.Edit,
+        "Storyboard" to Icons.Filled.Movie,
+        "Slides" to Icons.Filled.ViewCarousel,
+        "8-Part" to Icons.Filled.Description,
+        "Video" to Icons.Filled.VideoLibrary
     )
 
     val badgeOptions = listOf("BREAKING", "LIVE", "EXCLUSIVE", "UPDATE", "")
@@ -449,6 +490,7 @@ fun ShortEditorScreen(
                     channelHandle = channelHandle,
                     isPlaying = isPlaying,
                     previewProgress = progress,
+                    workspace = workspace,
                     modifier = if (previewFormat == YouTubeFormat.LANDSCAPE_16_9) {
                         Modifier.fillMaxWidth()
                     } else {
@@ -749,33 +791,57 @@ fun ShortEditorScreen(
         }
 
         item {
-            // Quick Action Row: Voiceover & Export
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onOpenVoiceStudio,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("editor_open_voice_button")
-                ) {
-                    Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (activeShort.localVoiceoverReady) "Voice Ready" else "Add Voice")
+            // Quick Action Row: Storyboard, Voiceover & Export
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (studioMode == StudioMode.QUICK) {
+                    OutlinedButton(
+                        onClick = {
+                            studioMode = StudioMode.PRO
+                            selectedTab = 5
+                            if (workspace.storyboard.isEmpty() && !isGeneratingStoryboard) {
+                                onGenerateStoryboard(activeShort)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("quick_open_storyboard_button")
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (workspace.storyboard.isEmpty()) "AI Storyboard, Slides & 3D Map Studio"
+                            else "Open Storyboard (${workspace.storyboard.size} scenes • ${workspace.slides.size} slides)"
+                        )
+                    }
                 }
-                Button(
-                    onClick = onOpenExportHub,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("editor_open_export_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Filled.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export All")
+                    OutlinedButton(
+                        onClick = onOpenVoiceStudio,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("editor_open_voice_button")
+                    ) {
+                        Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (activeShort.localVoiceoverReady) "Voice Ready" else "Add Voice")
+                    }
+                    Button(
+                        onClick = onOpenExportHub,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("editor_open_export_button")
+                    ) {
+                        Icon(Icons.Filled.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export All")
+                    }
                 }
             }
         }
@@ -1108,6 +1174,40 @@ fun ShortEditorScreen(
                                     applyConfig(editConfig.copy(karaokeCaptions = it))
                                 }
 
+                                Text("Caption Position", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CaptionPosition.entries.forEach { pos ->
+                                        FilterChip(
+                                            selected = workspace.captionPosition == pos,
+                                            onClick = { onUpdateCaptionStyling(activeShort.id, pos, workspace.captionFontStyle) },
+                                            label = { Text(pos.label) },
+                                            modifier = Modifier.testTag("caption_pos_${pos.name.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                Text("Caption Typography", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CaptionFontStyle.entries.forEach { font ->
+                                        FilterChip(
+                                            selected = workspace.captionFontStyle == font,
+                                            onClick = { onUpdateCaptionStyling(activeShort.id, workspace.captionPosition, font) },
+                                            label = { Text(font.label) },
+                                            modifier = Modifier.testTag("caption_font_${font.name.lowercase()}")
+                                        )
+                                    }
+                                }
+
                                 Text(
                                     text = "Caption Size: ${(editConfig.captionScale * 100).toInt()}%",
                                     style = MaterialTheme.typography.titleMedium,
@@ -1355,6 +1455,50 @@ fun ShortEditorScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text("Save Script & Captions")
                                 }
+                            }
+
+                            5 -> {
+                                StoryboardDirectorSection(
+                                    workspace = workspace,
+                                    isGenerating = isGeneratingStoryboard,
+                                    onGenerateStoryboard = { onGenerateStoryboard(activeShort) },
+                                    onApproveStoryboard = { approved -> onApproveStoryboard(activeShort.id, approved) },
+                                    onUpdateScene = { scene -> onUpdateStoryboardScene(activeShort.id, scene) }
+                                )
+                            }
+
+                            6 -> {
+                                PresentationSlidesSection(
+                                    shortId = activeShort.id,
+                                    slides = workspace.slides,
+                                    onUpsertSlide = { slide -> onUpsertSlide(activeShort.id, slide) },
+                                    onDeleteSlide = { slideId -> onDeleteSlide(activeShort.id, slideId) }
+                                )
+                            }
+
+                            7 -> {
+                                EightPartScriptEditorSection(
+                                    shortId = activeShort.id,
+                                    eightPart = workspace.eightPartScript,
+                                    onSaveEightPart = { updated -> onSaveEightPartScript(activeShort, updated) },
+                                    onSaveSnapshot = { label -> onSaveVersionSnapshot(activeShort, label) }
+                                )
+                            }
+
+                            8 -> {
+                                ImportedVideoSection(
+                                    workspace = workspace,
+                                    isAnalyzing = isAnalyzingVideo,
+                                    onPickVideo = {
+                                        videoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                        )
+                                    },
+                                    onUpdateVideoEdits = { trimStart, trimEnd, rotDeg, cropMode ->
+                                        onUpdateImportedVideoEdits(activeShort.id, trimStart, trimEnd, rotDeg, cropMode)
+                                    },
+                                    onAnalyzeVideo = { onAnalyzeImportedVideo(activeShort) }
+                                )
                             }
                         }
                     }

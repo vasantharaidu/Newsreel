@@ -5,26 +5,33 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -48,6 +55,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -61,9 +69,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AccessApprovalRepository
 import com.example.data.AccessGateState
 import com.example.data.AccessStatus
+import com.example.data.AppWorkspaceSettings
 import com.example.data.CrashReporter
+import com.example.data.ProjectWorkspaceData
 import com.example.data.StudioRepository
+import com.example.data.StudioWorkspaceStore
 import com.example.data.UiState
+import com.example.data.YouTubeFormat
 import com.example.data.authStateFlow
 import com.example.data.configureAppCheck
 import com.example.data.findActivity
@@ -73,7 +85,10 @@ import com.example.ui.components.InAppUpdateDialog
 import com.example.ui.screens.AccessApprovalGateScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ExportHubScreen
+import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.NewsDeskScreen
+import com.example.ui.screens.ProjectsManagerScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShortEditorScreen
 import com.example.ui.screens.VoiceStudioScreen
 import com.example.ui.theme.CaptionAmber
@@ -92,28 +107,32 @@ private data class StudioTab(
 )
 
 private val STUDIO_TABS = listOf(
-    StudioTab("Desk", Icons.Filled.Newspaper, Icons.Outlined.Newspaper, "nav_tab_desk"),
-    StudioTab("Editor", Icons.Filled.Edit, Icons.Outlined.Edit, "nav_tab_editor"),
-    StudioTab("Voice", Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq, "nav_tab_voice"),
+    StudioTab("Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_home"),
+    StudioTab("Discover", Icons.Filled.Newspaper, Icons.Outlined.Newspaper, "nav_tab_discover"),
+    StudioTab("Studio", Icons.Filled.Edit, Icons.Outlined.Edit, "nav_tab_studio"),
+    StudioTab("Projects", Icons.Filled.FolderOpen, Icons.Outlined.FolderOpen, "nav_tab_projects"),
     StudioTab("Publish", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_tab_publish")
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Install global crash handler immediately so even startup exceptions are saved & uploaded.
         CrashReporter.install(applicationContext)
-        // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 
+        val initialSettings = StudioWorkspaceStore(applicationContext).loadSettings()
+
         setContent {
-            NewsReelStudioTheme {
+            var darkThemeEnabled by rememberSaveable { mutableStateOf(initialSettings.darkThemeEnabled) }
+            NewsReelStudioTheme(darkTheme = darkThemeEnabled) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    NewsReelAppRoot()
+                    NewsReelAppRoot(
+                        onThemeChanged = { darkThemeEnabled = it }
+                    )
                 }
             }
         }
@@ -121,7 +140,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun NewsReelAppRoot() {
+private fun NewsReelAppRoot(onThemeChanged: (Boolean) -> Unit) {
     var showIntroSplash by rememberSaveable { mutableStateOf(true) }
     val auth = remember { Firebase.auth }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -173,7 +192,7 @@ private fun NewsReelAppRoot() {
                         }
                     }
                 )
-                StudioMainShell(viewModel = viewModel)
+                StudioMainShell(viewModel = viewModel, onThemeChanged = onThemeChanged)
             } else {
                 AccessApprovalGateScreen(
                     userEmail = user.email.orEmpty(),
@@ -223,37 +242,65 @@ private fun NewsReelAppRoot() {
 }
 
 @Composable
-private fun StudioMainShell(viewModel: StudioViewModel) {
+private fun StudioMainShell(
+    viewModel: StudioViewModel,
+    onThemeChanged: (Boolean) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var studioSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Editor, 1 = Voice
+    var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(selectedTab) {
-        STUDIO_TABS.getOrNull(selectedTab)?.let { CrashReporter.setLastScreen(it.label) }
+    val workspaceSettings by viewModel.workspaceSettings.collectAsStateWithLifecycle()
+    LaunchedEffect(workspaceSettings.darkThemeEnabled) {
+        onThemeChanged(workspaceSettings.darkThemeEnabled)
     }
 
-    // Return to News Desk on back press from secondary tabs
-    BackHandler(enabled = selectedTab != 0) {
-        selectedTab = 0
+    LaunchedEffect(selectedTab, studioSubTab, showSettings) {
+        val screenLabel = when {
+            showSettings -> "Settings"
+            selectedTab == 2 -> if (studioSubTab == 0) "Studio-Editor" else "Studio-Voice"
+            else -> STUDIO_TABS.getOrNull(selectedTab)?.label ?: "Home"
+        }
+        CrashReporter.setLastScreen(screenLabel)
+    }
+
+    BackHandler(enabled = showSettings || selectedTab != 0) {
+        if (showSettings) showSettings = false
+        else selectedTab = 0
     }
 
     val shortsState by viewModel.shortsState.collectAsStateWithLifecycle()
-    val voiceProfilesState by viewModel.voiceProfilesState.collectAsStateWithLifecycle()
     val exportsState by viewModel.exportsState.collectAsStateWithLifecycle()
     val newsState by viewModel.newsState.collectAsStateWithLifecycle()
     val selectedLanguage by viewModel.selectedLanguage.collectAsStateWithLifecycle()
+    val selectedCategoryFilter by viewModel.selectedCategoryFilter.collectAsStateWithLifecycle()
     val channelHandle by viewModel.channelHandle.collectAsStateWithLifecycle()
     val activeShortId by viewModel.activeShortId.collectAsStateWithLifecycle()
     val isGeneratingScript by viewModel.isGeneratingScript.collectAsStateWithLifecycle()
+    val isResearching by viewModel.isResearching.collectAsStateWithLifecycle()
+    val isImportingSource by viewModel.isImportingSource.collectAsStateWithLifecycle()
+    val researchBrief by viewModel.researchBrief.collectAsStateWithLifecycle()
+    val customStyles by viewModel.customStyles.collectAsStateWithLifecycle()
+    val workspaceById by viewModel.workspaceById.collectAsStateWithLifecycle()
+    val renderCheckpoint by viewModel.renderCheckpoint.collectAsStateWithLifecycle()
+    val isGeneratingStoryboard by viewModel.isGeneratingStoryboard.collectAsStateWithLifecycle()
+    val isAnalyzingVideo by viewModel.isAnalyzingVideo.collectAsStateWithLifecycle()
+    val isRegeneratingLineIdx by viewModel.isRegeneratingLineIdx.collectAsStateWithLifecycle()
+    val isGeneratingThumbnail by viewModel.isGeneratingThumbnail.collectAsStateWithLifecycle()
+    val lastThumbnailFile by viewModel.lastThumbnailFile.collectAsStateWithLifecycle()
+    val youTubeAnalytics by viewModel.youTubeAnalytics.collectAsStateWithLifecycle()
+    val isLoadingYouTubeAnalytics by viewModel.isLoadingYouTubeAnalytics.collectAsStateWithLifecycle()
+    val calendarEntries by viewModel.calendarEntries.collectAsStateWithLifecycle()
+    val abExperiments by viewModel.abExperiments.collectAsStateWithLifecycle()
+
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
-    val isCloning by viewModel.isCloningVoice.collectAsStateWithLifecycle()
-    val isSynthesizing by viewModel.isSynthesizingVoice.collectAsStateWithLifecycle()
     val isPreviewingMusic by viewModel.isPreviewingMusic.collectAsStateWithLifecycle()
     val amplitude by viewModel.micAmplitude.collectAsStateWithLifecycle()
-    val lastSample by viewModel.lastPickedSample.collectAsStateWithLifecycle()
     val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
     val exportProgress by viewModel.exportProgress.collectAsStateWithLifecycle()
     val recentBundles by viewModel.recentBundles.collectAsStateWithLifecycle()
@@ -326,7 +373,7 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !showSettings) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         windowInsets = WindowInsets.navigationBars
@@ -337,7 +384,7 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                                 selected = selected,
                                 onClick = { selectedTab = idx },
                                 icon = {
-                                    if (idx == 3 && viewModel.isAdminUser && pendingApprovalCount > 0) {
+                                    if (idx == 4 && viewModel.isAdminUser && pendingApprovalCount > 0) {
                                         BadgedBox(
                                             badge = {
                                                 Badge(containerColor = CaptionAmber) {
@@ -374,7 +421,7 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail) {
+                if (useRail && !showSettings) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
@@ -385,7 +432,7 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                                 selected = selected,
                                 onClick = { selectedTab = idx },
                                 icon = {
-                                    if (idx == 3 && viewModel.isAdminUser && pendingApprovalCount > 0) {
+                                    if (idx == 4 && viewModel.isAdminUser && pendingApprovalCount > 0) {
                                         BadgedBox(
                                             badge = {
                                                 Badge(containerColor = CaptionAmber) {
@@ -413,175 +460,33 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (selectedTab) {
-                        0 -> NewsDeskScreen(
-                            newsState = newsState,
-                            selectedLanguage = selectedLanguage,
-                            isGenerating = isGeneratingScript,
-                            channelHandle = channelHandle,
-                            onLanguageChange = viewModel::setFeedLanguage,
-                            onRefresh = { viewModel.refreshNews() },
-                            onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
-                            onGenerateShort = { headline, summary, sourceName, sourceUrl, category, outputLanguage, targetSeconds, hookStyle, formatMode, sourceAuthor, sourcePublishedLabel, sourceImageUrl, sourceImageCredit ->
-                                viewModel.generateShortFromArticle(
-                                    headline = headline,
-                                    summary = summary,
-                                    sourceName = sourceName,
-                                    sourceUrl = sourceUrl,
-                                    category = category,
-                                    outputLanguage = outputLanguage,
-                                    targetSeconds = targetSeconds,
-                                    hookStyle = hookStyle,
-                                    formatMode = formatMode,
-                                    sourceAuthor = sourceAuthor,
-                                    sourcePublishedLabel = sourcePublishedLabel,
-                                    sourceImageUrl = sourceImageUrl,
-                                    sourceImageCredit = sourceImageCredit,
-                                    onCreated = { selectedTab = 1 }
-                                )
-                            },
-                            onGenerateNewsline = { articles, outputLanguage, targetSeconds, hookStyle ->
-                                viewModel.generateNewslineBulletin(
-                                    articles = articles,
-                                    outputLanguage = outputLanguage,
-                                    targetSeconds = targetSeconds,
-                                    hookStyle = hookStyle,
-                                    onCreated = { selectedTab = 1 }
-                                )
-                            }
-                        )
-
-                        1 -> ShortEditorScreen(
-                            activeShort = activeShort,
-                            channelHandle = channelHandle,
-                            isPreviewingMusic = isPreviewingMusic,
-                            safePhotosState = safePhotosState,
-                            isApplyingSafePhoto = isApplyingSafePhoto,
-                            onUpdateEditConfig = viewModel::updateShortEditConfig,
-                            onSaveContent = viewModel::updateShortContent,
-                            onToggleMusicPreview = viewModel::toggleMusicPreview,
-                            onImportCustomMusic = viewModel::importCustomMusicFromUri,
-                            onImportCustomImage = viewModel::importCustomImageFromUri,
-                            onSearchSafePhotos = viewModel::searchSafeRealPhotos,
-                            onApplySafePhoto = viewModel::applySafeRealPhoto,
-                            isBuildingSlideshow = isBuildingSlideshow,
-                            onAutoBuildSlideshow = viewModel::autoBuildRealPhotoSlideshow,
-                            onAddPhotoToSlideshow = viewModel::addPhotoToSlideshow,
-                            onRemoveSlideshowImage = viewModel::removeSlideshowImage,
-                            onApplyBrandKit = viewModel::applyBrandKitToShort,
-                            onOpenVoiceStudio = { selectedTab = 2 },
-                            onOpenExportHub = { selectedTab = 3 }
-                        )
-
-                        2 -> VoiceStudioScreen(
-                            activeShort = activeShort,
-                            isRecording = isRecording,
-                            isGeneratingFreeTts = isGeneratingFreeTts,
-                            amplitude = amplitude,
-                            engineStatus = voiceEngineStatus,
-                            autoCastEnabled = autoCastEnabled,
-                            voiceOverridesBySpeaker = voiceOverridesBySpeaker,
-                            customSkitText = customSkitText,
-                            useCustomSkit = useCustomSkit,
-                            dialoguePace = dialoguePace,
-                            turnPauseMs = turnPauseMs,
-                            mixConfig = broadcastMixConfig,
-                            isPreviewingVoiceId = isPreviewingVoiceId,
-                            isRenderingMaster = isRenderingMasterBroadcast,
-                            renderProgress = masterRenderProgress,
-                            renderStatusText = masterRenderStatus,
-                            lastStitchedResult = lastStitchedResult,
-                            lastMixResult = lastBroadcastMixResult,
-                            onToggleAutoCast = viewModel::toggleAutoCast,
-                            onOverrideSpeakerVoice = viewModel::overrideSpeakerVoice,
-                            onPreviewCastVoice = viewModel::previewCastVoice,
-                            onUseCustomSkitChange = viewModel::setUseCustomSkit,
-                            onCustomSkitTextChange = viewModel::updateCustomSkitText,
-                            onLoadSampleSkit = viewModel::loadSampleTeaShopSkit,
-                            onApplyComedyPack = viewModel::applyComedyPack,
-                            onDialoguePaceChange = viewModel::setDialoguePace,
-                            onTurnPauseMsChange = viewModel::setTurnPauseMs,
-                            onMixConfigChange = viewModel::updateBroadcastMixConfig,
-                            onRenderMasterBroadcast = viewModel::renderSmartBroadcastVoiceover,
-                            voiceSignature = voiceSignature,
-                            useMatchedVoiceSignature = useMatchedVoiceSignature,
-                            isRecordingMatcherSample = isRecordingMatcherSample,
-                            isAnalyzingSample = isAnalyzingSample,
-                            isPolishingMicAudio = isPolishingMicAudio,
-                            onToggleUseMatchedSignature = viewModel::toggleUseMatchedVoiceSignature,
-                            onStartMatcherRecord = viewModel::startMatcherSampleRecording,
-                            onStopMatcherRecord = viewModel::stopAndAnalyzeMatcherSample,
-                            onImportMatcherSample = viewModel::importAndAnalyzeVoiceSampleUri,
-                            onClearVoiceSignature = viewModel::clearVoiceSignature,
-                            onPolishMicAudio = viewModel::polishActiveVoiceoverWithBroadcastMix,
-                            cloneServerConfig = cloneServerConfig,
-                            isTestingCloneServer = isTestingCloneServer,
-                            onSaveCloneServer = viewModel::saveCloneServerConfig,
-                            onTestCloneServer = viewModel::testAndSaveCloneServer,
-                            onGenerateFreeVoiceover = viewModel::generateFreeOnDeviceVoiceover,
-                            onImportVoiceoverAudio = viewModel::importVoiceoverAudioFromUri,
-                            onStartShortRecording = viewModel::startVoiceRecording,
-                            onStopShortRecording = viewModel::stopShortVoiceoverRecording,
-                            onPreviewShortVoice = viewModel::playShortVoiceover,
-                            onNotify = viewModel::showToast
-                        )
-
-                        3 -> ExportHubScreen(
-                            shortsState = shortsState,
-                            exportsState = exportsState,
-                            activeShort = activeShort,
-                            channelHandle = channelHandle,
-                            isExporting = isExporting,
-                            exportProgress = exportProgress,
-                            recentBundles = recentBundles,
-                            copyrightReport = copyrightReport,
-                            isCheckingCopyright = isCheckingCopyright,
-                            onSelectShort = { id ->
-                                viewModel.selectActiveShort(id)
-                            },
-                            onDeleteShort = viewModel::deleteShort,
-                            onExportFormats = viewModel::exportFormats,
-                            onRunCopyrightCheck = viewModel::runCopyrightCheck,
-                            onApplyCopyrightRewrite = viewModel::applyCopyrightRewrite,
-                            onSwitchToRoyaltyFreeMusic = viewModel::switchToRoyaltyFreeMusic,
-                            onApplyTrendOptimization = viewModel::applyTrendOptimization,
-                            onEditScriptManually = { id ->
-                                viewModel.selectActiveShort(id)
-                                selectedTab = 1
-                            },
+                    if (showSettings) {
+                        SettingsScreen(
+                            settings = workspaceSettings,
                             brandKit = brandKit,
+                            syncAccountState = syncAccountState,
+                            crashLogs = crashLogs,
+                            pendingCrashCount = pendingCrashCount,
+                            isUploadingCrashes = isUploadingCrashes,
+                            isAdminUser = viewModel.isAdminUser,
+                            accessRequests = accessRequests,
+                            onBack = { showSettings = false },
+                            onUpdateSettings = { updated: AppWorkspaceSettings ->
+                                viewModel.updateWorkspaceSettings(updated)
+                                onThemeChanged(updated.darkThemeEnabled)
+                            },
                             onSaveBrandKit = viewModel::saveBrandKit,
                             onImportBrandLogo = viewModel::importBrandLogoFromUri,
-                            youTubeUploadService = viewModel.youTubeUploadService,
-                            youTubeChannel = youTubeChannel,
-                            isUploadingToYouTube = isUploadingToYouTube,
-                            youTubeUploadProgress = youTubeUploadProgress,
-                            lastYouTubeUpload = lastYouTubeUpload,
-                            youTubeError = youTubeError,
-                            onYouTubeAuthorized = viewModel::onYouTubeAuthorized,
-                            onYouTubeAuthError = viewModel::reportYouTubeAuthError,
-                            onDisconnectYouTube = viewModel::disconnectYouTube,
-                            onUploadToYouTube = viewModel::uploadShortToYouTube,
-                            onSaveChannelHandle = viewModel::saveChannelHandle,
-                            syncAccountState = syncAccountState,
                             onConnectSeparateSyncAccount = {
                                 val activity = context.findActivity()
-                                if (activity != null) {
-                                    viewModel.connectSeparateSyncAccount(activity, credentialManager)
-                                } else {
-                                    viewModel.showToast("Unable to launch Google account picker right now.")
-                                }
+                                if (activity != null) viewModel.connectSeparateSyncAccount(activity, credentialManager)
+                                else viewModel.showToast("Unable to launch Google account picker right now.")
                             },
                             onUseSameSyncAccount = viewModel::useSameGoogleAccountForSync,
                             onSyncAllProjectsNow = viewModel::syncAllProjectsNow,
                             onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
-                            crashLogs = crashLogs,
-                            pendingCrashCount = pendingCrashCount,
-                            isUploadingCrashes = isUploadingCrashes,
                             onUploadPendingCrashes = { viewModel.syncPendingCrashLogs(silent = false) },
                             onClearCrashLogs = viewModel::clearAllCrashLogs,
-                            isAdminUser = viewModel.isAdminUser,
-                            accessRequests = accessRequests,
                             onApproveAccessRequest = viewModel::approveAccessRequest,
                             onRejectAccessRequest = viewModel::rejectAccessRequest,
                             onDeleteAccessRequest = viewModel::deleteAccessRequest,
@@ -591,6 +496,361 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             },
                             onNotify = viewModel::showToast
                         )
+                    } else {
+                        when (selectedTab) {
+                            0 -> HomeDashboardScreen(
+                                channelHandle = channelHandle,
+                                shortsState = shortsState,
+                                activeShort = activeShort,
+                                settings = workspaceSettings,
+                                youTubeChannel = youTubeChannel,
+                                renderCheckpoint = renderCheckpoint,
+                                onOpenDiscover = { selectedTab = 1 },
+                                onOpenStudio = {
+                                    selectedTab = 2
+                                    studioSubTab = 0
+                                },
+                                onOpenVoice = {
+                                    selectedTab = 2
+                                    studioSubTab = 1
+                                },
+                                onOpenProjects = { selectedTab = 3 },
+                                onOpenYouTubeStudio = { selectedTab = 4 },
+                                onOpenSettings = { showSettings = true },
+                                onSelectProject = { id -> viewModel.selectActiveShort(id) },
+                                onResumeInterruptedRender = { cp ->
+                                    val target = shortsList.firstOrNull { it.id == cp.shortId }
+                                    viewModel.dismissRenderCheckpoint()
+                                    if (target != null) {
+                                        viewModel.selectActiveShort(target.id)
+                                        val fmt = YouTubeFormat.entries.firstOrNull { it.name == cp.formatName }
+                                            ?: YouTubeFormat.SHORTS_9_16
+                                        viewModel.exportFormats(target, listOf(fmt))
+                                        selectedTab = 4
+                                    }
+                                },
+                                onDismissCheckpoint = viewModel::dismissRenderCheckpoint
+                            )
+
+                            1 -> NewsDeskScreen(
+                                newsState = newsState,
+                                selectedLanguage = selectedLanguage,
+                                selectedCategoryFilter = selectedCategoryFilter,
+                                isGenerating = isGeneratingScript,
+                                isResearching = isResearching,
+                                isImportingSource = isImportingSource,
+                                researchBrief = researchBrief,
+                                customStyles = customStyles,
+                                defaultTamilRegister = workspaceSettings.defaultTamilRegister,
+                                channelHandle = channelHandle,
+                                onLanguageChange = viewModel::setFeedLanguage,
+                                onSelectCategoryFilter = { cat -> viewModel.refreshNews(selectedLanguage, cat) },
+                                onSearchNews = { q -> viewModel.searchNews(q, selectedLanguage) },
+                                onImportUrl = { url -> viewModel.importArticleFromUrl(url) },
+                                onImportDocument = { uri -> viewModel.importDocumentFromUri(uri) },
+                                onResearchSources = viewModel::researchSelectedSources,
+                                onClearResearchBrief = viewModel::clearResearchBrief,
+                                onSaveCustomStyle = viewModel::saveCustomPresentationStyle,
+                                onRefresh = { viewModel.refreshNews(selectedLanguage, selectedCategoryFilter) },
+                                onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
+                                onGenerateProScript = { headline, summary, sourceName, sourceUrl, category, outputLanguage, presentationStyle, customStyle, tamilRegister, targetSeconds, formatMode, brief, sourceAuthor, sourcePublishedLabel, sourceImageUrl, sourceImageCredit ->
+                                    viewModel.generateProScript(
+                                        headline = headline,
+                                        summary = summary,
+                                        sourceName = sourceName,
+                                        sourceUrl = sourceUrl,
+                                        category = category,
+                                        outputLanguage = outputLanguage,
+                                        presentationStyle = presentationStyle,
+                                        customStyle = customStyle,
+                                        tamilRegister = tamilRegister,
+                                        targetSeconds = targetSeconds,
+                                        formatMode = formatMode,
+                                        researchBrief = brief,
+                                        sourceAuthor = sourceAuthor,
+                                        sourcePublishedLabel = sourcePublishedLabel,
+                                        sourceImageUrl = sourceImageUrl,
+                                        sourceImageCredit = sourceImageCredit,
+                                        onCreated = {
+                                            selectedTab = 2
+                                            studioSubTab = 0
+                                        }
+                                    )
+                                },
+                                onGenerateBilingualTwin = { headline, summary, sourceName, sourceUrl, category, presentationStyle, customStyle, tamilRegister, targetSeconds, formatMode, brief, sourceAuthor, sourcePublishedLabel, sourceImageUrl, sourceImageCredit ->
+                                    viewModel.generateBilingualTwinProjects(
+                                        headline = headline,
+                                        summary = summary,
+                                        sourceName = sourceName,
+                                        sourceUrl = sourceUrl,
+                                        category = category,
+                                        presentationStyle = presentationStyle,
+                                        customStyle = customStyle,
+                                        tamilRegister = tamilRegister,
+                                        targetSeconds = targetSeconds,
+                                        formatMode = formatMode,
+                                        researchBrief = brief,
+                                        sourceAuthor = sourceAuthor,
+                                        sourcePublishedLabel = sourcePublishedLabel,
+                                        sourceImageUrl = sourceImageUrl,
+                                        sourceImageCredit = sourceImageCredit,
+                                        onCreated = {
+                                            selectedTab = 2
+                                            studioSubTab = 0
+                                        }
+                                    )
+                                },
+                                onGenerateNewsline = { articles, outputLanguage, targetSeconds, hookStyle ->
+                                    viewModel.generateNewslineBulletin(
+                                        articles = articles,
+                                        outputLanguage = outputLanguage,
+                                        targetSeconds = targetSeconds,
+                                        hookStyle = hookStyle,
+                                        onCreated = {
+                                            selectedTab = 2
+                                            studioSubTab = 0
+                                        }
+                                    )
+                                }
+                            )
+
+                            2 -> Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = studioSubTab == 0,
+                                        onClick = { studioSubTab = 0 },
+                                        label = { Text("Script, Storyboard & Editor") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = Color.White
+                                        ),
+                                        modifier = Modifier.testTag("studio_subtab_editor")
+                                    )
+                                    FilterChip(
+                                        selected = studioSubTab == 1,
+                                        onClick = { studioSubTab = 1 },
+                                        label = { Text("AI Voice Studio") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = Color.White
+                                        ),
+                                        modifier = Modifier.testTag("studio_subtab_voice")
+                                    )
+                                }
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    val activeWorkspace = remember(activeShort?.id, workspaceById) {
+                                        activeShort?.let { workspaceById[it.id] ?: ProjectWorkspaceData(shortId = it.id) }
+                                            ?: ProjectWorkspaceData(shortId = "")
+                                    }
+                                    if (studioSubTab == 0) {
+                                        ShortEditorScreen(
+                                            activeShort = activeShort,
+                                            workspace = activeWorkspace,
+                                            channelHandle = channelHandle,
+                                            isPreviewingMusic = isPreviewingMusic,
+                                            safePhotosState = safePhotosState,
+                                            isApplyingSafePhoto = isApplyingSafePhoto,
+                                            isGeneratingStoryboard = isGeneratingStoryboard,
+                                            isAnalyzingVideo = isAnalyzingVideo,
+                                            onUpdateEditConfig = viewModel::updateShortEditConfig,
+                                            onSaveContent = viewModel::updateShortContent,
+                                            onUpdateCaptionStyling = viewModel::updateCaptionStyling,
+                                            onSaveEightPartScript = viewModel::updateEightPartScript,
+                                            onSaveVersionSnapshot = viewModel::saveVersionSnapshot,
+                                            onGenerateStoryboard = viewModel::generateStoryboardAndSlides,
+                                            onApproveStoryboard = viewModel::approveStoryboard,
+                                            onUpdateStoryboardScene = viewModel::updateStoryboardScene,
+                                            onUpsertSlide = viewModel::upsertPresentationSlide,
+                                            onDeleteSlide = viewModel::deletePresentationSlide,
+                                            onImportUserVideo = viewModel::importUserVideoFromUri,
+                                            onUpdateImportedVideoEdits = viewModel::updateImportedVideoEdits,
+                                            onAnalyzeImportedVideo = viewModel::analyzeImportedVideo,
+                                            onToggleMusicPreview = viewModel::toggleMusicPreview,
+                                            onImportCustomMusic = viewModel::importCustomMusicFromUri,
+                                            onImportCustomImage = viewModel::importCustomImageFromUri,
+                                            onSearchSafePhotos = viewModel::searchSafeRealPhotos,
+                                            onApplySafePhoto = viewModel::applySafeRealPhoto,
+                                            isBuildingSlideshow = isBuildingSlideshow,
+                                            onAutoBuildSlideshow = viewModel::autoBuildRealPhotoSlideshow,
+                                            onAddPhotoToSlideshow = viewModel::addPhotoToSlideshow,
+                                            onRemoveSlideshowImage = viewModel::removeSlideshowImage,
+                                            onApplyBrandKit = viewModel::applyBrandKitToShort,
+                                            onOpenVoiceStudio = { studioSubTab = 1 },
+                                            onOpenExportHub = { selectedTab = 4 }
+                                        )
+                                    } else {
+                                        VoiceStudioScreen(
+                                            activeShort = activeShort,
+                                            isRecording = isRecording,
+                                            isGeneratingFreeTts = isGeneratingFreeTts,
+                                            amplitude = amplitude,
+                                            engineStatus = voiceEngineStatus,
+                                            autoCastEnabled = autoCastEnabled,
+                                            voiceOverridesBySpeaker = voiceOverridesBySpeaker,
+                                            customSkitText = customSkitText,
+                                            useCustomSkit = useCustomSkit,
+                                            dialoguePace = dialoguePace,
+                                            turnPauseMs = turnPauseMs,
+                                            mixConfig = broadcastMixConfig,
+                                            isPreviewingVoiceId = isPreviewingVoiceId,
+                                            isRenderingMaster = isRenderingMasterBroadcast,
+                                            renderProgress = masterRenderProgress,
+                                            renderStatusText = masterRenderStatus,
+                                            lastStitchedResult = lastStitchedResult,
+                                            lastMixResult = lastBroadcastMixResult,
+                                            onToggleAutoCast = viewModel::toggleAutoCast,
+                                            onOverrideSpeakerVoice = viewModel::overrideSpeakerVoice,
+                                            onPreviewCastVoice = viewModel::previewCastVoice,
+                                            onUseCustomSkitChange = viewModel::setUseCustomSkit,
+                                            onCustomSkitTextChange = viewModel::updateCustomSkitText,
+                                            onLoadSampleSkit = viewModel::loadSampleTeaShopSkit,
+                                            onApplyComedyPack = viewModel::applyComedyPack,
+                                            onDialoguePaceChange = viewModel::setDialoguePace,
+                                            onTurnPauseMsChange = viewModel::setTurnPauseMs,
+                                            onMixConfigChange = viewModel::updateBroadcastMixConfig,
+                                            onRenderMasterBroadcast = viewModel::renderSmartBroadcastVoiceover,
+                                            voiceSignature = voiceSignature,
+                                            useMatchedVoiceSignature = useMatchedVoiceSignature,
+                                            isRecordingMatcherSample = isRecordingMatcherSample,
+                                            isAnalyzingSample = isAnalyzingSample,
+                                            isPolishingMicAudio = isPolishingMicAudio,
+                                            onToggleUseMatchedSignature = viewModel::toggleUseMatchedVoiceSignature,
+                                            onStartMatcherRecord = viewModel::startMatcherSampleRecording,
+                                            onStopMatcherRecord = viewModel::stopAndAnalyzeMatcherSample,
+                                            onImportMatcherSample = viewModel::importAndAnalyzeVoiceSampleUri,
+                                            onClearVoiceSignature = viewModel::clearVoiceSignature,
+                                            onPolishMicAudio = viewModel::polishActiveVoiceoverWithBroadcastMix,
+                                            cloneServerConfig = cloneServerConfig,
+                                            isTestingCloneServer = isTestingCloneServer,
+                                            onSaveCloneServer = viewModel::saveCloneServerConfig,
+                                            onTestCloneServer = viewModel::testAndSaveCloneServer,
+                                            onGenerateFreeVoiceover = viewModel::generateFreeOnDeviceVoiceover,
+                                            onImportVoiceoverAudio = viewModel::importVoiceoverAudioFromUri,
+                                            onStartShortRecording = viewModel::startVoiceRecording,
+                                            onStopShortRecording = viewModel::stopShortVoiceoverRecording,
+                                            onPreviewShortVoice = viewModel::playShortVoiceover,
+                                            isRegeneratingLineIdx = isRegeneratingLineIdx,
+                                            onRegenerateSentenceLine = viewModel::regenerateSentenceVoiceLine,
+                                            onNotify = viewModel::showToast
+                                        )
+                                    }
+                                }
+                            }
+
+                            3 -> ProjectsManagerScreen(
+                                shortsState = shortsState,
+                                activeShortId = activeShort?.id,
+                                workspaceById = workspaceById,
+                                onSelectAndOpenEditor = { id ->
+                                    viewModel.selectActiveShort(id)
+                                    selectedTab = 2
+                                    studioSubTab = 0
+                                },
+                                onDuplicateProject = viewModel::duplicateProject,
+                                onRenameProject = viewModel::renameProject,
+                                onDeleteProject = viewModel::deleteShort,
+                                onSaveVersionSnapshot = viewModel::saveVersionSnapshot,
+                                onRestoreVersionSnapshot = viewModel::restoreVersionSnapshot,
+                                onExportProjectBundle = viewModel::exportProjectBundle,
+                                onSwitchToSibling = { siblingId ->
+                                    viewModel.selectActiveShort(siblingId)
+                                    selectedTab = 2
+                                    studioSubTab = 0
+                                },
+                                onNotify = viewModel::showToast
+                            )
+
+                            4 -> {
+                                val hubWorkspace = remember(activeShort?.id, workspaceById) {
+                                    activeShort?.let { workspaceById[it.id] ?: ProjectWorkspaceData(shortId = it.id) }
+                                        ?: ProjectWorkspaceData(shortId = "")
+                                }
+                                ExportHubScreen(
+                                    shortsState = shortsState,
+                                    exportsState = exportsState,
+                                    activeShort = activeShort,
+                                    channelHandle = channelHandle,
+                                    isExporting = isExporting,
+                                    exportProgress = exportProgress,
+                                    recentBundles = recentBundles,
+                                    copyrightReport = copyrightReport,
+                                    isCheckingCopyright = isCheckingCopyright,
+                                    onSelectShort = { id -> viewModel.selectActiveShort(id) },
+                                    onDeleteShort = viewModel::deleteShort,
+                                    onExportFormats = viewModel::exportFormats,
+                                    onRunCopyrightCheck = viewModel::runCopyrightCheck,
+                                    onApplyCopyrightRewrite = viewModel::applyCopyrightRewrite,
+                                    onSwitchToRoyaltyFreeMusic = viewModel::switchToRoyaltyFreeMusic,
+                                    onApplyTrendOptimization = viewModel::applyTrendOptimization,
+                                    onEditScriptManually = { id ->
+                                        viewModel.selectActiveShort(id)
+                                        selectedTab = 2
+                                        studioSubTab = 0
+                                    },
+                                    brandKit = brandKit,
+                                    onSaveBrandKit = viewModel::saveBrandKit,
+                                    onImportBrandLogo = viewModel::importBrandLogoFromUri,
+                                    youTubeUploadService = viewModel.youTubeUploadService,
+                                    youTubeChannel = youTubeChannel,
+                                    isUploadingToYouTube = isUploadingToYouTube,
+                                    youTubeUploadProgress = youTubeUploadProgress,
+                                    lastYouTubeUpload = lastYouTubeUpload,
+                                    youTubeError = youTubeError,
+                                    onYouTubeAuthorized = viewModel::onYouTubeAuthorized,
+                                    onYouTubeAuthError = viewModel::reportYouTubeAuthError,
+                                    onDisconnectYouTube = viewModel::disconnectYouTube,
+                                    onUploadToYouTube = viewModel::uploadShortToYouTube,
+                                    onSaveChannelHandle = viewModel::saveChannelHandle,
+                                    workspaceSettings = workspaceSettings,
+                                    activeWorkspace = hubWorkspace,
+                                    isGeneratingThumbnail = isGeneratingThumbnail,
+                                    lastThumbnailFile = lastThumbnailFile,
+                                    onUpdateThumbnailConfig = viewModel::updateThumbnailConfig,
+                                    onImportThumbnailSubject = viewModel::importThumbnailSubjectFromUri,
+                                    onGenerateThumbnailPng = viewModel::generateThumbnailPng,
+                                    youTubeAnalytics = youTubeAnalytics,
+                                    isLoadingAnalytics = isLoadingYouTubeAnalytics,
+                                    onAnalyticsAuthorized = viewModel::onYouTubeAnalyticsAuthorized,
+                                    onRefreshAnalytics = viewModel::refreshYouTubeAnalytics,
+                                    calendarEntries = calendarEntries,
+                                    abExperiments = abExperiments,
+                                    onAddCalendarEntry = viewModel::addCalendarEntry,
+                                    onToggleCalendarStatus = viewModel::toggleCalendarStatus,
+                                    onDeleteCalendarEntry = viewModel::deleteCalendarEntry,
+                                    onAddAbExperiment = viewModel::addAbExperiment,
+                                    onSetAbWinner = viewModel::setAbExperimentWinner,
+                                    syncAccountState = syncAccountState,
+                                    onConnectSeparateSyncAccount = {
+                                        val activity = context.findActivity()
+                                        if (activity != null) viewModel.connectSeparateSyncAccount(activity, credentialManager)
+                                        else viewModel.showToast("Unable to launch Google account picker right now.")
+                                    },
+                                    onUseSameSyncAccount = viewModel::useSameGoogleAccountForSync,
+                                    onSyncAllProjectsNow = viewModel::syncAllProjectsNow,
+                                    onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
+                                    crashLogs = crashLogs,
+                                    pendingCrashCount = pendingCrashCount,
+                                    isUploadingCrashes = isUploadingCrashes,
+                                    onUploadPendingCrashes = { viewModel.syncPendingCrashLogs(silent = false) },
+                                    onClearCrashLogs = viewModel::clearAllCrashLogs,
+                                    isAdminUser = viewModel.isAdminUser,
+                                    accessRequests = accessRequests,
+                                    onApproveAccessRequest = viewModel::approveAccessRequest,
+                                    onRejectAccessRequest = viewModel::rejectAccessRequest,
+                                    onDeleteAccessRequest = viewModel::deleteAccessRequest,
+                                    onSignOut = {
+                                        viewModel.stopAllAudio()
+                                        signOutUser(credentialManager, scope)
+                                    },
+                                    onNotify = viewModel::showToast
+                                )
+                            }
+                        }
                     }
                 }
             }

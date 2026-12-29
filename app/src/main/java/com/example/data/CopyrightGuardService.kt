@@ -43,7 +43,9 @@ data class CopyrightReport(
     val safeRewriteHook: String,
     val safeRewriteBody: String,
     val safeRewriteCta: String,
-    val safeCaptions: List<CaptionSegment>
+    val safeCaptions: List<CaptionSegment>,
+    val auditedAssets: List<String> = emptyList(),
+    val disclaimer: String = "Automated pre-publish review only — cannot guarantee YouTube Content ID clearance."
 )
 
 class CopyrightGuardService {
@@ -85,9 +87,11 @@ class CopyrightGuardService {
 
     private val systemPrompt = content {
         text(
-            "You are a YouTube Shorts copyright, fair-use, and reused-content compliance reviewer. " +
-                "Analyze Tamil and English news scripts before publishing. Flag verbatim headline/article copying, " +
-                "missing factual attribution, trademarked slogans, or reused-content issues. " +
+            "You are a YouTube Shorts and documentary copyright, fair-use, and reused-content compliance reviewer. " +
+                "Analyze scripts, uploaded video clips, images, music, voiceovers, and third-party logos/watermarks before publishing. " +
+                "Flag verbatim headline/article copying, missing asset licenses, missing factual attribution, third-party TV channel logos, " +
+                "unlicensed music, or reused-content issues. Never suggest evasion tactics (cropping, mirroring, pitch shifting, or speeding up audio); " +
+                "only suggest licensed, public-domain, or original transformative replacements. " +
                 "Always provide a crisp, transformative, original safe rewrite in the exact same language " +
                 "(Tamil, English, or Bilingual) that preserves factual accuracy without infringing copyright."
         )
@@ -135,7 +139,10 @@ class CopyrightGuardService {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    suspend fun checkBeforePublish(short: ShortProject): Result<CopyrightReport> {
+    suspend fun checkBeforePublish(
+        short: ShortProject,
+        workspace: ProjectWorkspaceData? = null
+    ): Result<CopyrightReport> {
         return try {
             val hasCustomMusic = short.editConfig.customMusicFileName.isNotBlank()
             val musicNote = if (hasCustomMusic) {
@@ -144,14 +151,37 @@ class CopyrightGuardService {
                 "Built-in track '${short.editConfig.musicEnum.label}' is procedurally synthesized on-device (100% royalty-free, no Content ID claims)."
             }
 
+            val importedClip = workspace?.importedVideoFileName.orEmpty()
+            val hasImportedClip = importedClip.isNotBlank()
+            val hasCustomPhoto = short.editConfig.customImageFileName.isNotBlank()
+            val slidePhotoCredits = workspace?.storyboard.orEmpty()
+                .mapNotNull { it.licenseCredit.takeIf { c -> c.isNotBlank() } }
+                .distinct()
+            val auditedAssetsList = buildList {
+                add("Script & Title (${short.languageEnum.shortLabel})")
+                add(if (hasCustomMusic) "Music: ${short.editConfig.customMusicFileName} (Custom)" else "Music: ${short.editConfig.musicEnum.label} (Studio Free)")
+                add(if (short.localVoiceoverReady) "Voiceover: ${short.audioFileName.ifBlank { "Studio Narration" }}" else "Voiceover: None attached yet")
+                if (hasCustomPhoto) add("Photo: ${short.editConfig.customImageFileName}")
+                if (short.editConfig.slideshowImageList.isNotEmpty()) add("Slideshow: ${short.editConfig.slideshowImageList.size} images")
+                if (hasImportedClip) add("Uploaded Video: $importedClip")
+                if (short.editConfig.brandLogoFileName.isNotBlank()) add("Channel Watermark: ${short.editConfig.brandLogoFileName}")
+            }
+
             val prompt = """
-                Review this YouTube Short for copyright, verbatim news copying, reused-content policy, and attribution safety before publishing.
+                Review this YouTube project for copyright, verbatim news copying, reused-content policy, missing licenses, third-party logos/watermarks, and attribution safety before publishing.
                 Output Language: ${short.languageEnum.label}
                 Source Headline: ${short.sourceHeadline}
                 Source Link: ${short.sourceUrl.ifBlank { "Custom desk" }}
+                Image Credit: ${short.sourceImageCredit.ifBlank { "None specified" }}
                 Thumbnail Hook: ${short.thumbnailHook}
                 YouTube Title: ${short.youtubeTitle}
                 Current Music: ${if (hasCustomMusic) "Custom uploaded file: ${short.editConfig.customMusicFileName}" else "Built-in royalty-free synthesizer: ${short.editConfig.musicEnum.label}"}
+                Custom Uploaded Image: ${short.editConfig.customImageFileName.ifBlank { "None" }}
+                Slideshow Photo Count: ${short.editConfig.slideshowImageList.size}
+                Uploaded Video Clip: ${importedClip.ifBlank { "None" }}
+                Existing Clip Audit Note: ${workspace?.videoAudit?.copyrightConcern.orEmpty().ifBlank { "None" }}
+                Storyboard Credits: ${slidePhotoCredits.joinToString("; ").ifBlank { "Studio presets" }}
+                Voiceover Asset: ${if (short.localVoiceoverReady) "Authorised studio/creator voiceover (${short.audioFileName})" else "None"}
 
                 Current Hook: ${short.hook}
                 Current Script Body: ${short.scriptBody}
@@ -160,7 +190,7 @@ class CopyrightGuardService {
                 Current Captions:
                 ${short.captions.joinToString("\n") { "[${it.startMs}-${it.endMs}] ${it.text}" }}
 
-                Rewrite safeRewriteHook, safeRewriteBody, safeRewriteCta, and safeCaptions in ${short.languageEnum.label} so the video is original, transformative commentary that is safe for YouTube monetization.
+                Rewrite safeRewriteHook, safeRewriteBody, safeRewriteCta, and safeCaptions in ${short.languageEnum.label} so the video is original, transformative commentary with clean factual attribution. Never recommend cropping/mirroring/speeding up to evade detection.
             """.trimIndent()
 
             val rawJson = runWithFallback { model ->
@@ -199,7 +229,29 @@ class CopyrightGuardService {
                             severity = "MEDIUM",
                             excerpt = short.editConfig.customMusicFileName,
                             reason = "External imported audio can trigger YouTube Content ID claims unless properly licensed.",
-                            fixSuggestion = "Verify commercial license or tap 'Use Royalty-Free Track' below."
+                            fixSuggestion = "Verify commercial license or switch to a built-in royalty-free track."
+                        )
+                    )
+                }
+                if (hasImportedClip) {
+                    add(
+                        CopyrightIssue(
+                            category = "Uploaded Video",
+                            severity = "MEDIUM",
+                            excerpt = importedClip,
+                            reason = "Uploaded external video clips may contain third-party broadcasts, logos, or audio.",
+                            fixSuggestion = "Ensure you hold permission or transform the clip with commentary and verified attribution."
+                        )
+                    )
+                }
+                if (hasCustomPhoto && short.sourceImageCredit.isBlank()) {
+                    add(
+                        CopyrightIssue(
+                            category = "Images & Logos",
+                            severity = "LOW",
+                            excerpt = short.editConfig.customImageFileName,
+                            reason = "Custom device image has no license or attribution credit recorded.",
+                            fixSuggestion = "Confirm photo rights or pick a Public Domain / CC0 image from Safe Photo Search."
                         )
                     )
                 }
@@ -230,9 +282,12 @@ class CopyrightGuardService {
             }.ifEmpty { short.captions }
 
             val baseScore = json.optInt("safetyScore", 82).coerceIn(0, 100)
-            val adjustedScore = if (hasCustomMusic) (baseScore - 15).coerceAtLeast(25) else baseScore
+            var adjustedScore = baseScore
+            if (hasCustomMusic) adjustedScore -= 15
+            if (hasImportedClip) adjustedScore -= 10
+            adjustedScore = adjustedScore.coerceAtLeast(25)
             val risk = when {
-                hasCustomMusic && adjustedScore < 75 -> "MEDIUM"
+                (hasCustomMusic || hasImportedClip) && adjustedScore < 75 -> "MEDIUM"
                 adjustedScore >= 80 -> "LOW"
                 adjustedScore >= 55 -> "MEDIUM"
                 else -> "HIGH"
@@ -243,7 +298,7 @@ class CopyrightGuardService {
                     shortId = short.id,
                     safetyScore = adjustedScore,
                     riskLevel = risk,
-                    summary = json.optString("summary", "Reviewed script, attribution, and audio licensing."),
+                    summary = json.optString("summary", "Reviewed script, uploaded clips, images, attribution, voiceover, and audio licensing."),
                     attributionLine = json.optString("attributionLine", "Original news commentary."),
                     musicLicenseNote = musicNote,
                     hasCustomMusicWarning = hasCustomMusic,
@@ -251,7 +306,8 @@ class CopyrightGuardService {
                     safeRewriteHook = json.optString("safeRewriteHook", short.hook).ifBlank { short.hook },
                     safeRewriteBody = json.optString("safeRewriteBody", short.scriptBody).ifBlank { short.scriptBody },
                     safeRewriteCta = json.optString("safeRewriteCta", short.cta).ifBlank { short.cta },
-                    safeCaptions = safeCaps
+                    safeCaptions = safeCaps,
+                    auditedAssets = auditedAssetsList
                 )
             )
         } catch (e: TimeoutCancellationException) {

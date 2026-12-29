@@ -39,12 +39,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -150,6 +152,8 @@ fun VoiceStudioScreen(
     onStartShortRecording: (String) -> Unit,
     onStopShortRecording: (String) -> Unit,
     onPreviewShortVoice: (ShortProject) -> Unit,
+    isRegeneratingLineIdx: Int? = null,
+    onRegenerateSentenceLine: (ShortProject, Int, String, Float, Int) -> Unit = { _, _, _, _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -512,6 +516,113 @@ fun VoiceStudioScreen(
                                 .testTag("preview_free_tts_button")
                         ) {
                             Icon(Icons.Filled.VolumeUp, contentDescription = "Preview voiceover")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1.5 SENTENCE-BY-SENTENCE VOICEOVER REGENERATION
+        item {
+            StudioSectionHeader(
+                title = "Sentence-Level Voice Regen",
+                subtitle = "Fix pronunciation, edit any single sentence, and re-stitch master WAV instantly"
+            )
+        }
+
+        item {
+            val rawLines = remember(activeShort.id, activeShort.fullNarrationScript) {
+                activeShort.fullNarrationScript
+                    .split(Regex("(?<=[.!?।\\n])\\s+|\\n+"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .take(20)
+            }
+            var sentencePauseMs by remember { mutableIntStateOf(350) }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Pause Between Sentences: ${sentencePauseMs}ms",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(200, 350, 500).forEach { ms ->
+                            FilterChip(
+                                selected = sentencePauseMs == ms,
+                                onClick = { sentencePauseMs = ms },
+                                label = { Text("${ms}ms Pause") }
+                            )
+                        }
+                    }
+
+                    rawLines.forEachIndexed { idx, originalLine ->
+                        var lineDraft by remember(activeShort.id, idx, originalLine) {
+                            mutableStateOf(originalLine)
+                        }
+                        val isLineLoading = isRegeneratingLineIdx == idx
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = lineDraft,
+                                onValueChange = { lineDraft = it },
+                                label = { Text("Line ${idx + 1}") },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = scriptFontFamilyFor(lineDraft)
+                                ),
+                                minLines = 1,
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onRegenerateSentenceLine(
+                                        activeShort,
+                                        idx,
+                                        lineDraft,
+                                        dialoguePace,
+                                        sentencePauseMs
+                                    )
+                                },
+                                enabled = isRegeneratingLineIdx == null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("regen_line_button_$idx")
+                            ) {
+                                if (isLineLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Regenerating Line ${idx + 1}…")
+                                } else {
+                                    Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Regen Line ${idx + 1} & Stitch")
+                                }
+                            }
                         }
                     }
                 }

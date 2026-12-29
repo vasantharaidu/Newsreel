@@ -31,7 +31,7 @@ class NewsFeedRepository(
             name = "BBC Tamil",
             url = "https://feeds.bbci.co.uk/tamil/rss.xml",
             language = NewsLanguage.TAMIL,
-            defaultCategory = "Tamil News"
+            defaultCategory = "Tamil Nadu"
         ),
         FeedSource(
             name = "OneIndia Tamil",
@@ -40,33 +40,70 @@ class NewsFeedRepository(
             defaultCategory = "Tamil Nadu"
         ),
         FeedSource(
+            name = "Google News Tamil",
+            url = "https://news.google.com/rss?hl=ta&gl=IN&ceid=IN:ta",
+            language = NewsLanguage.TAMIL,
+            defaultCategory = "Breaking"
+        ),
+        FeedSource(
             name = "BBC World",
             url = "https://feeds.bbci.co.uk/news/world/rss.xml",
             language = NewsLanguage.ENGLISH,
             defaultCategory = "World"
         ),
         FeedSource(
-            name = "The Hindu",
+            name = "The Hindu National",
             url = "https://www.thehindu.com/news/national/feeder/default.rss",
             language = NewsLanguage.ENGLISH,
             defaultCategory = "India"
         ),
         FeedSource(
+            name = "The Hindu Tamil Nadu",
+            url = "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss",
+            language = NewsLanguage.ENGLISH,
+            defaultCategory = "Tamil Nadu"
+        ),
+        FeedSource(
+            name = "The Hindu Sci-Tech",
+            url = "https://www.thehindu.com/sci-tech/science/feeder/default.rss",
+            language = NewsLanguage.ENGLISH,
+            defaultCategory = "Science & Edu"
+        ),
+        FeedSource(
+            name = "The Hindu Business",
+            url = "https://www.thehindu.com/business/feeder/default.rss",
+            language = NewsLanguage.ENGLISH,
+            defaultCategory = "Business"
+        ),
+        FeedSource(
             name = "Times of India Tech",
             url = "https://timesofindia.indiatimes.com/rssfeeds/66949542.cms",
             language = NewsLanguage.ENGLISH,
-            defaultCategory = "Tech"
+            defaultCategory = "Tech & AI"
+        ),
+        FeedSource(
+            name = "BBC Entertainment",
+            url = "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+            language = NewsLanguage.ENGLISH,
+            defaultCategory = "Cinema"
         )
     )
 
-    suspend fun fetchLiveNews(filterLanguage: NewsLanguage): Result<List<NewsArticle>> =
+    suspend fun fetchLiveNews(
+        filterLanguage: NewsLanguage,
+        categoryFilter: NewsCategoryFilter = NewsCategoryFilter.ALL
+    ): Result<List<NewsArticle>> =
         withContext(Dispatchers.IO) {
             try {
                 val activeSources = when (filterLanguage) {
                     NewsLanguage.TAMIL -> sources.filter { it.language == NewsLanguage.TAMIL }
                     NewsLanguage.ENGLISH -> sources.filter { it.language == NewsLanguage.ENGLISH }
                     NewsLanguage.BILINGUAL -> sources
+                }.let { list ->
+                    if (categoryFilter == NewsCategoryFilter.ALL) list
+                    else list.filter { it.defaultCategory.equals(categoryFilter.label, ignoreCase = true) }.ifEmpty { list }
                 }
+
                 val articles = mutableListOf<NewsArticle>()
                 var lastError: Exception? = null
 
@@ -80,7 +117,7 @@ class NewsFeedRepository(
                             if (response.isSuccessful) {
                                 val xml = response.body?.string().orEmpty()
                                 if (xml.isNotBlank()) {
-                                    articles.addAll(parseRss(xml, source, limit = 8))
+                                    articles.addAll(parseRss(xml, source, limit = 6))
                                 }
                             } else {
                                 Log.w(TAG, "Feed ${source.name} returned HTTP ${response.code}")
@@ -94,10 +131,20 @@ class NewsFeedRepository(
                     }
                 }
 
+                // For specialized categories (Politics, History & Facts, Social Issues, etc.), supplement with live Google News topic RSS
+                if (categoryFilter != NewsCategoryFilter.ALL && articles.none {
+                        it.category.equals(categoryFilter.label, ignoreCase = true)
+                    }
+                ) {
+                    fetchGoogleNewsTopic(categoryFilter.queryHint, filterLanguage, categoryFilter.label)
+                        .getOrNull()
+                        ?.let { articles.addAll(it) }
+                }
+
                 if (articles.isNotEmpty()) {
                     val distinct = articles
                         .distinctBy { it.title.trim().lowercase() }
-                        .take(30)
+                        .take(40)
                     Result.success(distinct)
                 } else {
                     Result.failure(
@@ -111,6 +158,50 @@ class NewsFeedRepository(
                 Result.failure(e)
             }
         }
+
+    suspend fun searchTopicFeeds(query: String, language: NewsLanguage): Result<List<NewsArticle>> =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.isBlank()) return@withContext fetchLiveNews(language)
+            fetchGoogleNewsTopic(clean, language, "Search: ${clean.take(20)}")
+        }
+
+    private fun fetchGoogleNewsTopic(
+        query: String,
+        language: NewsLanguage,
+        categoryLabel: String
+    ): Result<List<NewsArticle>> {
+        return try {
+            val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+            val (hl, ceid) = when (language) {
+                NewsLanguage.TAMIL -> "ta" to "IN:ta"
+                else -> "en-IN" to "IN:en"
+            }
+            val url = "https://news.google.com/rss/search?q=$encoded&hl=$hl&gl=IN&ceid=$ceid"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "NewsReelStudio/1.0")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return Result.failure(IllegalStateException("Search returned HTTP ${response.code}"))
+                }
+                val xml = response.body?.string().orEmpty()
+                val source = FeedSource(
+                    name = "Google News",
+                    url = url,
+                    language = if (language == NewsLanguage.TAMIL) NewsLanguage.TAMIL else NewsLanguage.ENGLISH,
+                    defaultCategory = categoryLabel
+                )
+                val parsed = parseRss(xml, source, limit = 14)
+                Result.success(parsed)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     private fun parseRss(xml: String, source: FeedSource, limit: Int): List<NewsArticle> {
         val result = mutableListOf<NewsArticle>()

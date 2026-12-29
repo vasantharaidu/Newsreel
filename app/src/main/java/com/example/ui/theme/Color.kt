@@ -20,3 +20,13 @@ val StudioGreen = Color(0xFF22C55E)
 val InkPrimary = Color(0xFFF5F7FA)
 val InkSecondary = Color(0xFF9AA4B2)
 val InkTertiary = Color(0xFF6B7688)
+
+// Crisp Daylight Studio Palette
+val LightCanvas = Color(0xFFF5F7FB)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceElevated = Color(0xFFEEF2F8)
+val LightSurfaceHigh = Color(0xFFE2E8F2)
+val LightBorder = Color(0xFFCFD8E6)
+val LightInkPrimary = Color(0xFF0E1420)
+val LightInkSecondary = Color(0xFF475569)
+

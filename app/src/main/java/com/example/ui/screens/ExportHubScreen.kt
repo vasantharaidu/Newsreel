@@ -73,12 +73,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,21 +99,27 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import com.example.data.AbExperiment
 import com.example.data.AccessRequest
+import com.example.data.AppWorkspaceSettings
 import com.example.data.AutomationExportHelper
 import com.example.data.BrandKitDefaults
 import com.example.data.CaptionAccentColor
+import com.example.data.ContentCalendarEntry
 import com.example.data.CopyrightReport
 import com.example.data.CrashLogEntry
 import com.example.data.ExportRecord
 import com.example.data.MusicTrack
 import com.example.data.NewsTemplate
+import com.example.data.ProjectWorkspaceData
 import com.example.data.RenderedBundle
 import com.example.data.RetentionScorecard
 import com.example.BuildConfig
 import com.example.data.ShortProject
 import com.example.data.SyncAccountState
+import com.example.data.ThumbnailConfig
 import com.example.data.UiState
+import com.example.data.YouTubeChannelAnalytics
 import com.example.data.YouTubeChannelInfo
 import com.example.data.YouTubeFormat
 import com.example.data.YouTubeTrendEngine
@@ -120,9 +130,12 @@ import com.example.data.YouTubeUploadService
 import com.example.data.YouTubeVideoRenderer
 import com.example.data.findActivity
 import com.example.ui.components.AccessApprovalAdminCard
+import com.example.ui.components.ChannelAnalyticsAndYppCard
+import com.example.ui.components.ContentCalendarAndAbCard
 import com.example.ui.components.CrashDiagnosticsCard
 import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioSectionHeader
+import com.example.ui.components.ThumbnailStudioCard
 import com.example.ui.theme.BroadcastRed
 import com.example.ui.theme.CaptionAmber
 import com.example.ui.theme.InkPrimary
@@ -161,8 +174,26 @@ fun ExportHubScreen(
     onYouTubeAuthorized: (String, Boolean) -> Unit,
     onYouTubeAuthError: (String, Throwable?) -> Unit = { _, _ -> },
     onDisconnectYouTube: () -> Unit,
-    onUploadToYouTube: (ShortProject, String) -> Unit,
+    onUploadToYouTube: (ShortProject, String, String?, Boolean, Boolean) -> Unit,
     onSaveChannelHandle: (String) -> Unit,
+    workspaceSettings: AppWorkspaceSettings = AppWorkspaceSettings(),
+    activeWorkspace: ProjectWorkspaceData = ProjectWorkspaceData(shortId = ""),
+    isGeneratingThumbnail: Boolean = false,
+    lastThumbnailFile: java.io.File? = null,
+    onUpdateThumbnailConfig: (String, ThumbnailConfig) -> Unit = { _, _ -> },
+    onImportThumbnailSubject: (String, Uri) -> Unit = { _, _ -> },
+    onGenerateThumbnailPng: (ShortProject, ThumbnailConfig) -> Unit = { _, _ -> },
+    youTubeAnalytics: YouTubeChannelAnalytics? = null,
+    isLoadingAnalytics: Boolean = false,
+    onAnalyticsAuthorized: (String) -> Unit = {},
+    onRefreshAnalytics: () -> Unit = {},
+    calendarEntries: List<ContentCalendarEntry> = emptyList(),
+    abExperiments: List<AbExperiment> = emptyList(),
+    onAddCalendarEntry: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onToggleCalendarStatus: (String) -> Unit = {},
+    onDeleteCalendarEntry: (String) -> Unit = {},
+    onAddAbExperiment: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onSetAbWinner: (String, String) -> Unit = { _, _ -> },
     syncAccountState: SyncAccountState,
     onConnectSeparateSyncAccount: () -> Unit,
     onUseSameSyncAccount: () -> Unit,
@@ -184,6 +215,14 @@ fun ExportHubScreen(
     val context = LocalContext.current
     var showSettings by remember { mutableStateOf(false) }
     var previewingMp4 by remember { mutableStateOf<Pair<String, java.io.File>?>(null) }
+    var hubSubTab by rememberSaveable { mutableIntStateOf(0) }
+    val thumbPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && activeShort != null) {
+            onImportThumbnailSubject(activeShort.id, uri)
+        }
+    }
 
     fun shareFile(file: java.io.File, mime: String, chooserTitle: String) {
         try {
@@ -230,101 +269,25 @@ fun ExportHubScreen(
             }
         }
 
-        if (isAdminUser) {
-            item {
-                AccessApprovalAdminCard(
-                    requests = accessRequests,
-                    onApprove = onApproveAccessRequest,
-                    onReject = onRejectAccessRequest,
-                    onDelete = onDeleteAccessRequest
-                )
-            }
-        }
-
         item {
-            DualGoogleSyncCard(
-                syncState = syncAccountState,
-                onConnectDifferent = onConnectSeparateSyncAccount,
-                onUseSameAsLogin = onUseSameSyncAccount,
-                onSyncNow = onSyncAllProjectsNow
-            )
-        }
-
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
+            val hubTabs = listOf("Export", "Thumbnail", "Publish", "Growth")
+            TabRow(
+                selectedTabIndex = hubSubTab,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.primary
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "App Updates • v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = InkPrimary
-                        )
-                        Text(
-                            text = "Check GitHub Releases for latest NewsReel Studio build",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Button(
-                        onClick = onCheckForUpdate,
-                        colors = ButtonDefaults.buttonColors(containerColor = CaptionAmber, contentColor = Color(0xFF0B0E14)),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("export_check_update_button")
-                    ) {
-                        Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Check")
-                    }
+                hubTabs.forEachIndexed { idx, label ->
+                    Tab(
+                        selected = hubSubTab == idx,
+                        onClick = { hubSubTab = idx },
+                        text = { Text(label, maxLines = 1) },
+                        modifier = Modifier.testTag("export_hub_tab_${label.lowercase()}")
+                    )
                 }
             }
         }
 
-        item {
-            CrashDiagnosticsCard(
-                crashLogs = crashLogs,
-                pendingCount = pendingCrashCount,
-                isUploading = isUploadingCrashes,
-                onUploadNow = onUploadPendingCrashes,
-                onCopyLog = { entry ->
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Crash Report", entry.toShareableReport()))
-                    onNotify("Copied full crash report")
-                },
-                onClearAll = onClearCrashLogs
-            )
-        }
-
-        // PRE-PUBLISH COPYRIGHT & ORIGINALITY SHIELD + YOUTUBE TREND SCORECARD
-        if (activeShort != null) {
-            item {
-                val scorecard = remember(
-                    activeShort.id,
-                    activeShort.youtubeTitle,
-                    activeShort.hook,
-                    activeShort.hashtags,
-                    activeShort.captions,
-                    activeShort.audioDurationMs,
-                    activeShort.editConfig
-                ) {
-                    YouTubeTrendEngine.evaluateShortRetention(activeShort)
-                }
-                TrendRetentionScorecardCard(
-                    scorecard = scorecard,
-                    onOptimize = { onApplyTrendOptimization(activeShort, scorecard) }
-                )
-            }
-
+        if (hubSubTab == 0 && activeShort != null) {
             item {
                 val activeReport = copyrightReport?.takeIf { it.shortId == activeShort.id }
                 CopyrightShieldCard(
@@ -335,59 +298,6 @@ fun ExportHubScreen(
                     onApplySafeRewrite = { rep -> onApplyCopyrightRewrite(activeShort, rep) },
                     onSwitchToRoyaltyFree = { onSwitchToRoyaltyFreeMusic(activeShort) },
                     onModifyManually = { onEditScriptManually(activeShort.id) }
-                )
-            }
-
-            // DIRECT YOUTUBE SHORTS UPLOAD (OAuth 2.0)
-            item {
-                val latestMatchingMp4 = recentBundles
-                    .firstOrNull {
-                        val expected = if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
-                        it.format == expected && it.mp4File.exists()
-                    }?.mp4File ?: recentBundles.firstOrNull { it.mp4File.exists() }?.mp4File
-
-                DirectYouTubeUploadCard(
-                    short = activeShort,
-                    uploadService = youTubeUploadService,
-                    connectedChannel = youTubeChannel,
-                    isUploading = isUploadingToYouTube,
-                    isRenderingVideo = isExporting,
-                    uploadProgress = youTubeUploadProgress,
-                    lastUpload = lastYouTubeUpload,
-                    errorMessage = youTubeError,
-                    readyMp4File = latestMatchingMp4,
-                    onAuthorized = onYouTubeAuthorized,
-                    onAuthError = onYouTubeAuthError,
-                    onDisconnect = onDisconnectYouTube,
-                    onUpload = { privacy -> onUploadToYouTube(activeShort, privacy) },
-                    onRenderVideoFirst = {
-                        val fmt = if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
-                        onExportFormats(activeShort, listOf(fmt))
-                    },
-                    onShareToYouTubeApp = { mp4 ->
-                        copyMetadata(activeShort)
-                        try {
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", mp4)
-                            val ytIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "video/mp4"
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                putExtra(Intent.EXTRA_TITLE, activeShort.youtubeTitle.ifBlank { activeShort.title })
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                setPackage("com.google.android.youtube")
-                            }
-                            runCatching {
-                                context.startActivity(ytIntent)
-                            }.onFailure {
-                                shareFile(mp4, "video/mp4", "Upload to YouTube")
-                            }
-                        } catch (e: Exception) {
-                            onNotify("Share failed: ${e.localizedMessage}")
-                        }
-                    },
-                    onPreviewVideo = { mp4 ->
-                        previewingMp4 = (activeShort.title.ifBlank { "Video Preview" }) to mp4
-                    },
-                    onNotify = onNotify
                 )
             }
 
@@ -415,7 +325,8 @@ fun ExportHubScreen(
                                     maxLines = 1
                                 )
                                 Text(
-                                    text = if (activeShort.localVoiceoverReady) "Personal/cloned voice ready to mux" else "Visual + captions + music bed (add voice anytime)",
+                                    text = "${workspaceSettings.defaultExportQuality.label} • ${workspaceSettings.defaultExportFps.label} • " +
+                                        if (activeShort.localVoiceoverReady) "Voiceover ready to mux" else "Visual + captions + music bed",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (activeShort.localVoiceoverReady) StudioGreen else CaptionAmber
                                 )
@@ -497,7 +408,107 @@ fun ExportHubScreen(
                 }
             }
 
-            // CLOUD AUTOMATION EXPORT (project.json + GitHub Actions YAML)
+            // RECENTLY RENDERED BUNDLES WITH IN-APP VIDEO PREVIEW + SHARE
+            if (recentBundles.isNotEmpty()) {
+                item {
+                    StudioSectionHeader(
+                        title = "Rendered Videos",
+                        subtitle = "MP4 saved to Movies/NewsReelStudio & Downloads/NewsReelStudio"
+                    )
+                }
+                items(recentBundles, key = { it.mp4File.name }) { bundle ->
+                    val sizeMb = bundle.mp4File.length() / (1024.0 * 1024.0)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (bundle.mp4File.exists()) {
+                                    previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
+                                } else {
+                                    onNotify("Video file not found on disk. Please render again.")
+                                }
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${bundle.format.displayName} (${bundle.format.ratioLabel})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = StudioGreen
+                                    )
+                                    Text(
+                                        text = "${String.format("%.1f", sizeMb)} MB MP4 • ${bundle.durationMs / 1000}s • ${bundle.width}×${bundle.height}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = InkPrimary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = bundle.mp4File.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = {
+                                            previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
+                                        },
+                                        modifier = Modifier.testTag("preview_mp4_${bundle.format.ratioLabel}")
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = "Watch MP4 video", tint = StudioGreen)
+                                    }
+                                    IconButton(onClick = { shareFile(bundle.mp4File, "video/mp4", "Share YouTube Video") }) {
+                                        Icon(Icons.Filled.Share, contentDescription = "Share MP4 video", tint = VoiceCyan)
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = StudioGreen,
+                                        contentColor = Color(0xFF06150E)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Watch Video")
+                                }
+                                OutlinedButton(
+                                    onClick = { shareFile(bundle.srtFile, "text/plain", "Share SRT Captions") },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = CaptionAmber)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("SRT", color = CaptionAmber)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 CloudAutomationExportCard(
                     short = activeShort,
@@ -523,186 +534,282 @@ fun ExportHubScreen(
             }
         }
 
-        // RECENTLY RENDERED BUNDLES WITH IN-APP VIDEO PREVIEW + SHARE
-        if (recentBundles.isNotEmpty()) {
+        if (hubSubTab == 1 && activeShort != null) {
             item {
-                StudioSectionHeader(
-                    title = "Rendered Videos",
-                    subtitle = "MP4 saved to Movies/NewsReelStudio & Downloads/NewsReelStudio"
+                ThumbnailStudioCard(
+                    short = activeShort,
+                    thumbnailConfig = activeWorkspace.thumbnailConfig,
+                    lastGeneratedFile = lastThumbnailFile,
+                    isGenerating = isGeneratingThumbnail,
+                    onUpdateConfig = { cfg -> onUpdateThumbnailConfig(activeShort.id, cfg) },
+                    onPickSubjectImage = {
+                        thumbPhotoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onGeneratePng = { cfg -> onGenerateThumbnailPng(activeShort, cfg) },
+                    onSharePng = { pngFile -> shareFile(pngFile, "image/png", "Share YouTube Thumbnail PNG") }
                 )
             }
-            items(recentBundles, key = { it.mp4File.name }) { bundle ->
-                val sizeMb = bundle.mp4File.length() / (1024.0 * 1024.0)
+        }
+
+        if (hubSubTab == 2 && activeShort != null) {
+            item {
+                val activeReport = copyrightReport?.takeIf { it.shortId == activeShort.id }
+                val latestMatchingMp4 = recentBundles
+                    .firstOrNull {
+                        val expected = if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
+                        it.format == expected && it.mp4File.exists()
+                    }?.mp4File ?: recentBundles.firstOrNull { it.mp4File.exists() }?.mp4File
+
+                DirectYouTubeUploadCard(
+                    short = activeShort,
+                    uploadService = youTubeUploadService,
+                    connectedChannel = youTubeChannel,
+                    isUploading = isUploadingToYouTube,
+                    isRenderingVideo = isExporting,
+                    uploadProgress = youTubeUploadProgress,
+                    lastUpload = lastYouTubeUpload,
+                    errorMessage = youTubeError,
+                    readyMp4File = latestMatchingMp4,
+                    hasGeneratedThumbnail = lastThumbnailFile?.exists() == true,
+                    copyrightRiskSummary = activeReport?.let { "${it.safetyScore}/100 (${it.riskLevel} risk)" } ?: "Not scanned yet",
+                    onAuthorized = onYouTubeAuthorized,
+                    onAuthError = onYouTubeAuthError,
+                    onDisconnect = onDisconnectYouTube,
+                    onUpload = { privacy, scheduleUtc, uploadCaptions, uploadThumb ->
+                        onUploadToYouTube(activeShort, privacy, scheduleUtc, uploadCaptions, uploadThumb)
+                    },
+                    onRenderVideoFirst = {
+                        val fmt = if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
+                        onExportFormats(activeShort, listOf(fmt))
+                    },
+                    onShareToYouTubeApp = { mp4 ->
+                        copyMetadata(activeShort)
+                        try {
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", mp4)
+                            val ytIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "video/mp4"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_TITLE, activeShort.youtubeTitle.ifBlank { activeShort.title })
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                setPackage("com.google.android.youtube")
+                            }
+                            runCatching {
+                                context.startActivity(ytIntent)
+                            }.onFailure {
+                                shareFile(mp4, "video/mp4", "Upload to YouTube")
+                            }
+                        } catch (e: Exception) {
+                            onNotify("Share failed: ${e.localizedMessage}")
+                        }
+                    },
+                    onPreviewVideo = { mp4 ->
+                        previewingMp4 = (activeShort.title.ifBlank { "Video Preview" }) to mp4
+                    },
+                    onNotify = onNotify
+                )
+            }
+
+            item {
+                val scorecard = remember(
+                    activeShort.id,
+                    activeShort.youtubeTitle,
+                    activeShort.hook,
+                    activeShort.hashtags,
+                    activeShort.captions,
+                    activeShort.audioDurationMs,
+                    activeShort.editConfig
+                ) {
+                    YouTubeTrendEngine.evaluateShortRetention(activeShort)
+                }
+                TrendRetentionScorecardCard(
+                    scorecard = scorecard,
+                    onOptimize = { onApplyTrendOptimization(activeShort, scorecard) }
+                )
+            }
+        }
+
+        if (hubSubTab == 3) {
+            item {
+                ChannelAnalyticsAndYppCard(
+                    uploadService = youTubeUploadService,
+                    analytics = youTubeAnalytics,
+                    isLoading = isLoadingAnalytics,
+                    onAnalyticsAuthorized = onAnalyticsAuthorized,
+                    onRefreshAnalytics = onRefreshAnalytics,
+                    onAuthError = { msg -> onNotify(msg) },
+                    onNotify = onNotify
+                )
+            }
+
+            item {
+                ContentCalendarAndAbCard(
+                    activeShort = activeShort,
+                    calendarEntries = calendarEntries,
+                    abExperiments = abExperiments,
+                    onAddCalendarEntry = onAddCalendarEntry,
+                    onToggleCalendarStatus = onToggleCalendarStatus,
+                    onDeleteCalendarEntry = onDeleteCalendarEntry,
+                    onAddAbExperiment = onAddAbExperiment,
+                    onSetAbWinner = onSetAbWinner
+                )
+            }
+
+            if (isAdminUser) {
+                item {
+                    AccessApprovalAdminCard(
+                        requests = accessRequests,
+                        onApprove = onApproveAccessRequest,
+                        onReject = onRejectAccessRequest,
+                        onDelete = onDeleteAccessRequest
+                    )
+                }
+            }
+
+            item {
+                DualGoogleSyncCard(
+                    syncState = syncAccountState,
+                    onConnectDifferent = onConnectSeparateSyncAccount,
+                    onUseSameAsLogin = onUseSameSyncAccount,
+                    onSyncNow = onSyncAllProjectsNow
+                )
+            }
+
+            item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (bundle.mp4File.exists()) {
-                                previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
-                            } else {
-                                onNotify("Video file not found on disk. Please render again.")
-                            }
-                        }
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${bundle.format.displayName} (${bundle.format.ratioLabel})",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = StudioGreen
-                                )
-                                Text(
-                                    text = "${String.format("%.1f", sizeMb)} MB MP4 • ${bundle.durationMs / 1000}s • ${bundle.width}×${bundle.height}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = InkPrimary,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = bundle.mp4File.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                            Row {
-                                IconButton(
-                                    onClick = {
-                                        previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
-                                    },
-                                    modifier = Modifier.testTag("preview_mp4_${bundle.format.ratioLabel}")
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = "Watch MP4 video", tint = StudioGreen)
-                                }
-                                IconButton(onClick = { shareFile(bundle.mp4File, "video/mp4", "Share YouTube Video") }) {
-                                    Icon(Icons.Filled.Share, contentDescription = "Share MP4 video", tint = VoiceCyan)
-                                }
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App Updates • v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = InkPrimary
+                            )
+                            Text(
+                                text = "Check GitHub Releases for latest NewsReel Studio build",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    previewingMp4 = "${bundle.format.displayName} (${bundle.format.ratioLabel})" to bundle.mp4File
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = StudioGreen,
-                                    contentColor = Color(0xFF06150E)
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Watch Video")
-                            }
-                            OutlinedButton(
-                                onClick = { shareFile(bundle.srtFile, "text/plain", "Share SRT Captions") },
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = CaptionAmber)
-                                Spacer(Modifier.width(6.dp))
-                                Text("SRT", color = CaptionAmber)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // SAVED SHORTS LIBRARY
-        item {
-            StudioSectionHeader(
-                title = "My Shorts Library",
-                subtitle = "Tap any project to edit, check copyright, or export"
-            )
-        }
-
-        when (shortsState) {
-            is UiState.Loading -> {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = BroadcastRed)
-                    }
-                }
-            }
-            is UiState.Error -> {
-                item { Text(shortsState.message, color = MaterialTheme.colorScheme.error) }
-            }
-            is UiState.Success -> {
-                if (shortsState.data.isEmpty()) {
-                    item {
-                        StudioEmptyState(
-                            icon = Icons.Filled.VideoLibrary,
-                            title = "No Shorts yet",
-                            subtitle = "Generate your first Tamil or English news Short on the News Desk tab."
-                        )
-                    }
-                } else {
-                    items(shortsState.data, key = { it.id }) { item ->
-                        val selected = activeShort?.id == item.id
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                            ),
-                            shape = MaterialTheme.shapes.medium,
+                        Button(
+                            onClick = onCheckForUpdate,
+                            colors = ButtonDefaults.buttonColors(containerColor = CaptionAmber, contentColor = Color(0xFF0B0E14)),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectShort(item.id) }
-                                .testTag("saved_short_card")
+                                .height(48.dp)
+                                .testTag("export_check_update_button")
                         ) {
-                            Row(
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Check")
+                        }
+                    }
+                }
+            }
+
+            item {
+                CrashDiagnosticsCard(
+                    crashLogs = crashLogs,
+                    pendingCount = pendingCrashCount,
+                    isUploading = isUploadingCrashes,
+                    onUploadNow = onUploadPendingCrashes,
+                    onCopyLog = { entry ->
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Crash Report", entry.toShareableReport()))
+                        onNotify("Copied full crash report")
+                    },
+                    onClearAll = onClearCrashLogs
+                )
+            }
+
+            item {
+                StudioSectionHeader(
+                    title = "My Shorts Library",
+                    subtitle = "Tap any project to edit, check copyright, or export"
+                )
+            }
+
+            when (shortsState) {
+                is UiState.Loading -> {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = BroadcastRed)
+                        }
+                    }
+                }
+                is UiState.Error -> {
+                    item { Text(shortsState.message, color = MaterialTheme.colorScheme.error) }
+                }
+                is UiState.Success -> {
+                    if (shortsState.data.isEmpty()) {
+                        item {
+                            StudioEmptyState(
+                                icon = Icons.Filled.VideoLibrary,
+                                title = "No Shorts yet",
+                                subtitle = "Generate your first Tamil or English news Short on the News Desk tab."
+                            )
+                        }
+                    } else {
+                        items(shortsState.data, key = { it.id }) { item ->
+                            val selected = activeShort?.id == item.id
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
+                                ),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .clickable { onSelectShort(item.id) }
+                                    .testTag("saved_short_card")
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        fontFamily = scriptFontFamilyFor(item.title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = InkPrimary,
-                                        maxLines = 2
-                                    )
-                                    Text(
-                                        text = "${item.languageEnum.shortLabel} • ${item.statusEnum.label} • ${item.captions.size} captions",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = { onDeleteShort(item.id) }) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Delete Short", tint = MaterialTheme.colorScheme.error)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.title,
+                                            fontFamily = scriptFontFamilyFor(item.title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = InkPrimary,
+                                            maxLines = 2
+                                        )
+                                        Text(
+                                            text = "${item.languageEnum.shortLabel} • ${item.statusEnum.label} • ${item.captions.size} captions",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteShort(item.id) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete Short", tint = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        if (exportsState is UiState.Success && exportsState.data.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Cloud export history: ${exportsState.data.size} format file(s) logged",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (exportsState is UiState.Success && exportsState.data.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Cloud export history: ${exportsState.data.size} format file(s) logged",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -740,7 +847,7 @@ fun ExportHubScreen(
 }
 
 @Composable
-private fun DualGoogleSyncCard(
+internal fun DualGoogleSyncCard(
     syncState: SyncAccountState,
     onConnectDifferent: () -> Unit,
     onUseSameAsLogin: () -> Unit,
@@ -764,7 +871,7 @@ private fun DualGoogleSyncCard(
                     Text(
                         text = "Google Account Data Sync",
                         style = MaterialTheme.typography.titleMedium,
-                        color = InkPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (syncState.isSeparateAccount) {
@@ -1231,10 +1338,12 @@ private fun DirectYouTubeUploadCard(
     lastUpload: YouTubeUploadResult?,
     errorMessage: String?,
     readyMp4File: java.io.File?,
+    hasGeneratedThumbnail: Boolean,
+    copyrightRiskSummary: String,
     onAuthorized: (String, Boolean) -> Unit,
     onAuthError: (String, Throwable?) -> Unit,
     onDisconnect: () -> Unit,
-    onUpload: (String) -> Unit,
+    onUpload: (String, String?, Boolean, Boolean) -> Unit,
     onRenderVideoFirst: () -> Unit,
     onShareToYouTubeApp: (java.io.File) -> Unit,
     onPreviewVideo: (java.io.File) -> Unit,
@@ -1242,6 +1351,20 @@ private fun DirectYouTubeUploadCard(
 ) {
     val context = LocalContext.current
     var privacyStatus by remember { mutableStateOf("private") }
+    var scheduleEnabled by remember { mutableStateOf(false) }
+    val defaultScheduleUtc = remember {
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            add(java.util.Calendar.HOUR_OF_DAY, 24)
+        }
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:00:00'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        sdf.format(cal.time)
+    }
+    var publishAtUtcInput by remember { mutableStateOf(defaultScheduleUtc) }
+    var includeCaptions by remember { mutableStateOf(true) }
+    var includeThumbnail by remember(hasGeneratedThumbnail) { mutableStateOf(hasGeneratedThumbnail) }
+    var showConfirmPublishDialog by remember { mutableStateOf(false) }
 
     fun handleAuthResult(
         token: String?,
@@ -1394,12 +1517,78 @@ private fun DirectYouTubeUploadCard(
                 ) {
                     listOf("private" to "Private", "unlisted" to "Unlisted", "public" to "Public").forEach { (key, label) ->
                         FilterChip(
-                            selected = privacyStatus == key,
-                            onClick = { privacyStatus = key },
+                            selected = !scheduleEnabled && privacyStatus == key,
+                            onClick = {
+                                scheduleEnabled = false
+                                privacyStatus = key
+                            },
                             label = { Text(label) },
                             modifier = Modifier.testTag("yt_privacy_$key")
                         )
                     }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Schedule Future Publish (UTC)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = scheduleEnabled,
+                        onCheckedChange = { scheduleEnabled = it },
+                        modifier = Modifier.testTag("yt_schedule_switch")
+                    )
+                }
+
+                if (scheduleEnabled) {
+                    OutlinedTextField(
+                        value = publishAtUtcInput,
+                        onValueChange = { publishAtUtcInput = it.trim() },
+                        label = { Text("Publish At (ISO-8601 UTC)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Auto-upload SRT Subtitles",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = includeCaptions,
+                        onCheckedChange = { includeCaptions = it }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (hasGeneratedThumbnail) "Attach Exported Thumbnail PNG" else "Thumbnail PNG (export on Thumbnail tab first)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = includeThumbnail && hasGeneratedThumbnail,
+                        enabled = hasGeneratedThumbnail,
+                        onCheckedChange = { includeThumbnail = it }
+                    )
                 }
 
                 if (isUploading) {
@@ -1410,7 +1599,7 @@ private fun DirectYouTubeUploadCard(
                     )
                     Text(
                         text = if (uploadProgress < 0.5f) {
-                            "Rendering 9:16 Short… ${(uploadProgress * 200).toInt().coerceAtMost(99)}%"
+                            "Rendering Video… ${(uploadProgress * 200).toInt().coerceAtMost(99)}%"
                         } else {
                             "Uploading to YouTube… ${((uploadProgress - 0.5f) * 200).toInt().coerceAtMost(100)}%"
                         },
@@ -1420,7 +1609,7 @@ private fun DirectYouTubeUploadCard(
                 }
 
                 Button(
-                    onClick = { onUpload(privacyStatus) },
+                    onClick = { showConfirmPublishDialog = true },
                     enabled = !isUploading,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = StudioGreen,
@@ -1438,12 +1627,50 @@ private fun DirectYouTubeUploadCard(
                             strokeWidth = 2.dp
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Publishing Short…")
+                        Text("Publishing Video…")
                     } else {
                         Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Upload '${short.title.take(18)}' to YouTube")
+                        Text(if (scheduleEnabled) "Schedule Upload to YouTube" else "Upload '${short.title.take(18)}' to YouTube")
                     }
+                }
+
+                if (showConfirmPublishDialog) {
+                    val effectivePrivacy = if (scheduleEnabled) "Scheduled ($publishAtUtcInput)" else privacyStatus.uppercase()
+                    AlertDialog(
+                        onDismissRequest = { showConfirmPublishDialog = false },
+                        title = { Text("Confirm YouTube Publish") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Title: ${short.youtubeTitle.ifBlank { short.title }}", style = MaterialTheme.typography.bodyMedium)
+                                Text("Visibility: $effectivePrivacy", style = MaterialTheme.typography.bodySmall)
+                                Text("Upload SRT Captions: ${if (includeCaptions) "Yes" else "No"}", style = MaterialTheme.typography.bodySmall)
+                                Text("Attach Custom Thumbnail: ${if (includeThumbnail && hasGeneratedThumbnail) "Yes" else "No"}", style = MaterialTheme.typography.bodySmall)
+                                Text("Copyright Status: $copyrightRiskSummary", style = MaterialTheme.typography.bodySmall, color = CaptionAmber)
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showConfirmPublishDialog = false
+                                    onUpload(
+                                        if (scheduleEnabled) "private" else privacyStatus,
+                                        if (scheduleEnabled) publishAtUtcInput else null,
+                                        includeCaptions,
+                                        includeThumbnail && hasGeneratedThumbnail
+                                    )
+                                },
+                                modifier = Modifier.testTag("confirm_youtube_publish_button")
+                            ) {
+                                Text("Confirm & Upload")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showConfirmPublishDialog = false }) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
                 }
 
                 if (lastUpload != null) {
@@ -1662,6 +1889,18 @@ private fun CopyrightShieldCard(
                     text = report.musicLicenseNote,
                     style = MaterialTheme.typography.labelMedium,
                     color = if (report.hasCustomMusicWarning) CaptionAmber else StudioGreen
+                )
+                if (report.auditedAssets.isNotEmpty()) {
+                    Text(
+                        text = "Audited Assets: ${report.auditedAssets.joinToString(" • ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = report.disclaimer,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CaptionAmber
                 )
 
                 if (report.issues.isNotEmpty()) {

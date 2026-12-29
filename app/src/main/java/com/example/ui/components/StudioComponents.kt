@@ -53,18 +53,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.RectF
+import android.graphics.Typeface
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.core.content.res.ResourcesCompat
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.BackgroundPreset
 import com.example.data.CaptionAnimation
+import com.example.data.CaptionFontStyle
+import com.example.data.CaptionPosition
+import com.example.data.ImagePositionMode
+import com.example.data.MotionGraphicsRenderer
+import com.example.data.PresentationSlide
+import com.example.data.PresentationSlideEngine
+import com.example.data.ProjectWorkspaceData
 import com.example.data.SceneMotion
 import com.example.data.ShortProject
+import com.example.data.StoryboardScene
+import com.example.data.StoryboardVisualType
 import com.example.data.VideoLayoutStyle
 import com.example.data.YouTubeFormat
 import com.example.ui.theme.BarlowCondensedFamily
 import com.example.ui.theme.BroadcastRed
+import com.example.ui.theme.CaptionAmber
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.VoiceCyan
@@ -269,7 +285,8 @@ fun VideoFramePreview(
     channelHandle: String,
     isPlaying: Boolean,
     previewProgress: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    workspace: ProjectWorkspaceData? = null
 ) {
     val cfg = short.editConfig
     val accent = Color(cfg.accentColorEnum.hex)
@@ -356,11 +373,41 @@ fun VideoFramePreview(
             idx.coerceAtLeast(0) % slideshowFiles.size
         }
     }
+    val storyboard = workspace?.storyboard.orEmpty()
+    val activeScene: StoryboardScene? = androidx.compose.runtime.remember(storyboard, previewProgress) {
+        if (storyboard.isEmpty()) null
+        else {
+            val idx = (previewProgress * storyboard.size).toInt().coerceIn(0, storyboard.lastIndex)
+            storyboard[idx]
+        }
+    }
+    val activeSlide: PresentationSlide? = androidx.compose.runtime.remember(activeScene, workspace?.slides) {
+        val sid = activeScene?.slideId.orEmpty()
+        if (sid.isBlank()) null else workspace?.slides.orEmpty().firstOrNull { it.id == sid }
+    }
+    val sceneProgress = androidx.compose.runtime.remember(previewProgress, storyboard.size) {
+        val count = storyboard.size.coerceAtLeast(1)
+        ((previewProgress * count) % 1f).coerceIn(0f, 1f)
+    }
+    val sceneImgFile = androidx.compose.runtime.remember(activeScene?.localImageFileName) {
+        safeImageFile(activeScene?.localImageFileName.orEmpty())
+    }
     val liveArticleUrl = short.sourceImageUrl.takeIf { it.startsWith("https://") }
-    val activeBgModel: Any = slideshowFiles.getOrNull(activeSceneIndex)
+    val activeBgModel: Any = sceneImgFile
+        ?: slideshowFiles.getOrNull(activeSceneIndex)
         ?: customBgFile
         ?: liveArticleUrl
         ?: bgRes
+
+    val displayTypeface = androidx.compose.runtime.remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.barlow_condensed) }.getOrNull() ?: Typeface.DEFAULT_BOLD
+    }
+    val bodyTypeface = androidx.compose.runtime.remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) }.getOrNull() ?: Typeface.DEFAULT
+    }
+    val tamilTypeface = androidx.compose.runtime.remember(context, bodyTypeface) {
+        runCatching { ResourcesCompat.getFont(context, R.font.noto_sans_tamil) }.getOrNull() ?: bodyTypeface
+    }
 
     val colorGradeFilter = androidx.compose.runtime.remember(
         cfg.brightnessAdjust,
@@ -533,6 +580,44 @@ fun VideoFramePreview(
             }
         }
 
+        // AI Reconstruction disclosure pill when storyboard marks current scene as synthetic/reconstructed
+        if (activeScene?.isAiReconstruction == true) {
+            Surface(
+                color = StudioObsidian.copy(alpha = 0.84f),
+                shape = RoundedCornerShape(99.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CaptionAmber.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 68.dp, start = 12.dp)
+            ) {
+                Text(
+                    text = "AI RECONSTRUCTION",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CaptionAmber,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        // Storyboard mode chip
+        if (activeScene != null) {
+            Surface(
+                color = StudioObsidian.copy(alpha = 0.74f),
+                shape = RoundedCornerShape(99.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 68.dp, end = 12.dp)
+            ) {
+                Text(
+                    text = "${activeScene.visualType.label} • ${activeScene.imagePosition.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VoiceCyan,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+
         // Intro / Outro Broadcast Bumper indicator during preview playback
         val showIntroBumper = cfg.introBumperEnabled && previewProgress < 0.08f
         val showOutroBumper = cfg.outroBumperEnabled && previewProgress > 0.90f
@@ -554,16 +639,24 @@ fun VideoFramePreview(
             }
         }
 
-        // Headline & Caption Layout
+        // Headline, Slide/Motion Graphic & Caption Layout
+        val capPos = workspace?.captionPosition ?: CaptionPosition.BOTTOM
+        val capFontChoice = workspace?.captionFontStyle ?: CaptionFontStyle.BROADCAST_BOLD
+        val hasCenterSlideGraphic = activeSlide != null ||
+            activeScene?.visualType == StoryboardVisualType.GLOBE_MAP_3D ||
+            activeScene?.visualType == StoryboardVisualType.ANIMATION_2D
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 14.dp, vertical = 42.dp),
-            verticalArrangement = when (cfg.layoutEnum) {
-                VideoLayoutStyle.SPLIT_HEADLINE -> Arrangement.SpaceBetween
-                VideoLayoutStyle.FULL_CINEMATIC -> Arrangement.Center
-                VideoLayoutStyle.TICKER_BROADCAST -> Arrangement.SpaceEvenly
-                VideoLayoutStyle.MINIMAL_CARD -> Arrangement.Center
+            verticalArrangement = when {
+                capPos == CaptionPosition.TOP -> Arrangement.Top
+                capPos == CaptionPosition.CENTER -> Arrangement.Center
+                cfg.layoutEnum == VideoLayoutStyle.SPLIT_HEADLINE -> Arrangement.SpaceBetween
+                cfg.layoutEnum == VideoLayoutStyle.FULL_CINEMATIC -> Arrangement.Center
+                cfg.layoutEnum == VideoLayoutStyle.TICKER_BROADCAST -> Arrangement.SpaceEvenly
+                else -> Arrangement.SpaceBetween
             },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -576,15 +669,66 @@ fun VideoFramePreview(
                     BarlowCondensedFamily
                 },
                 fontWeight = FontWeight.Bold,
-                fontSize = if (format == YouTubeFormat.LANDSCAPE_16_9) 17.sp else 21.sp,
-                lineHeight = if (format == YouTubeFormat.LANDSCAPE_16_9) 20.sp else 24.sp,
+                fontSize = if (format == YouTubeFormat.LANDSCAPE_16_9) 16.sp else 19.sp,
+                lineHeight = if (format == YouTubeFormat.LANDSCAPE_16_9) 19.sp else 22.sp,
                 color = InkPrimary,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(Modifier.height(8.dp))
+            if (hasCenterSlideGraphic) {
+                Spacer(Modifier.height(6.dp))
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (format == YouTubeFormat.LANDSCAPE_16_9) 118.dp else 140.dp)
+                ) {
+                    val rect = RectF(0f, 0f, size.width, size.height)
+                    val accentInt = cfg.accentColorEnum.hex.toInt()
+                    drawIntoCanvas { canvas ->
+                        when {
+                            activeScene?.visualType == StoryboardVisualType.GLOBE_MAP_3D && activeSlide == null -> {
+                                MotionGraphicsRenderer.drawAnimatedMapRadar(
+                                    canvas = canvas.nativeCanvas,
+                                    bounds = rect,
+                                    locationLabel = activeScene.visualPromptOrQuery.ifBlank { short.category },
+                                    points = listOf(activeScene.narrationText.take(90)),
+                                    progress = sceneProgress,
+                                    accent = accentInt,
+                                    bodyTypeface = bodyTypeface,
+                                    tamilTypeface = tamilTypeface
+                                )
+                            }
+                            activeScene?.visualType == StoryboardVisualType.ANIMATION_2D && activeSlide == null -> {
+                                MotionGraphicsRenderer.drawMotion2DCallout(
+                                    canvas = canvas.nativeCanvas,
+                                    bounds = rect,
+                                    title = activeScene.visualPromptOrQuery.ifBlank { short.category },
+                                    body = activeScene.narrationText.take(110),
+                                    progress = sceneProgress,
+                                    accent = accentInt,
+                                    displayTypeface = displayTypeface,
+                                    tamilTypeface = tamilTypeface
+                                )
+                            }
+                            activeSlide != null -> {
+                                PresentationSlideEngine.drawSlide(
+                                    canvas = canvas.nativeCanvas,
+                                    bounds = rect,
+                                    slide = activeSlide,
+                                    progress = sceneProgress,
+                                    displayTypeface = displayTypeface,
+                                    bodyTypeface = bodyTypeface,
+                                    tamilTypeface = tamilTypeface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
 
             val speakerLabel = activeSeg?.speaker?.trim().orEmpty()
             val speakerHex = activeSeg?.speakerColorHex ?: 0L
@@ -640,6 +784,13 @@ fun VideoFramePreview(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             }
 
+            val resolvedCapFamily = when {
+                displayCaption.any { it in '\u0B80'..'\u0BFF' } -> scriptFontFamilyFor(displayCaption)
+                capFontChoice == CaptionFontStyle.BROADCAST_BOLD -> BarlowCondensedFamily
+                capFontChoice == CaptionFontStyle.CLEAN_SANS -> PlusJakartaSansFamily
+                else -> scriptFontFamilyFor(displayCaption)
+            }
+
             Box(modifier = captionCardModifier, contentAlignment = Alignment.Center) {
                 if (cfg.karaokeCaptions && isPlaying) {
                     val words = displayCaption.split(" ").filter { it.isNotBlank() }
@@ -659,7 +810,7 @@ fun VideoFramePreview(
                     }
                     Text(
                         text = annotated,
-                        fontFamily = scriptFontFamilyFor(displayCaption),
+                        fontFamily = resolvedCapFamily,
                         fontSize = (13.5f * cfg.captionScale.toFloat()).sp,
                         lineHeight = (19f * cfg.captionScale.toFloat()).sp,
                         textAlign = TextAlign.Center,
@@ -669,7 +820,7 @@ fun VideoFramePreview(
                 } else {
                     Text(
                         text = displayCaption,
-                        fontFamily = scriptFontFamilyFor(displayCaption),
+                        fontFamily = resolvedCapFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = (13.5f * cfg.captionScale.toFloat()).sp,
                         lineHeight = (19f * cfg.captionScale.toFloat()).sp,
