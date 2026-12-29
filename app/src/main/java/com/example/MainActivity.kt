@@ -209,8 +209,10 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val isRecordingMatcherSample by viewModel.isRecordingMatcherSample.collectAsStateWithLifecycle()
     val isAnalyzingSample by viewModel.isAnalyzingSample.collectAsStateWithLifecycle()
     val isPolishingMicAudio by viewModel.isPolishingMicAudio.collectAsStateWithLifecycle()
+    val cloneServerConfig by viewModel.cloneServerConfig.collectAsStateWithLifecycle()
+    val isTestingCloneServer by viewModel.isTestingCloneServer.collectAsStateWithLifecycle()
     val elevenLabsKey by viewModel.elevenLabsUserKey.collectAsStateWithLifecycle()
-    val voiceEngineStatus = remember(elevenLabsKey) { viewModel.getVoiceEngineStatus() }
+    val voiceEngineStatus = remember(elevenLabsKey, cloneServerConfig, voiceSignature) { viewModel.getVoiceEngineStatus() }
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMessage) {
@@ -392,6 +394,10 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             onImportMatcherSample = viewModel::importAndAnalyzeVoiceSampleUri,
                             onClearVoiceSignature = viewModel::clearVoiceSignature,
                             onPolishMicAudio = viewModel::polishActiveVoiceoverWithBroadcastMix,
+                            cloneServerConfig = cloneServerConfig,
+                            isTestingCloneServer = isTestingCloneServer,
+                            onSaveCloneServer = viewModel::saveCloneServerConfig,
+                            onTestCloneServer = viewModel::testAndSaveCloneServer,
                             onGenerateFreeVoiceover = viewModel::generateFreeOnDeviceVoiceover,
                             onImportVoiceoverAudio = viewModel::importVoiceoverAudioFromUri,
                             onStartShortRecording = viewModel::startVoiceRecording,

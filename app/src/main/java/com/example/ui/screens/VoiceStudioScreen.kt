@@ -63,6 +63,7 @@ import com.example.data.AutoVoiceRouter
 import com.example.data.BroadcastMixConfig
 import com.example.data.BroadcastMixResult
 import com.example.data.CharacterCastAssignment
+import com.example.data.CloneServerConfig
 import com.example.data.ComedySkitPack
 import com.example.data.EngineAvailabilityStatus
 import com.example.data.MatchedVoiceSignature
@@ -140,6 +141,10 @@ fun VoiceStudioScreen(
     onImportMatcherSample: (Uri) -> Unit,
     onClearVoiceSignature: () -> Unit,
     onPolishMicAudio: (ShortProject) -> Unit,
+    cloneServerConfig: CloneServerConfig,
+    isTestingCloneServer: Boolean,
+    onSaveCloneServer: (CloneServerConfig) -> Unit,
+    onTestCloneServer: (String, String) -> Unit,
     onGenerateFreeVoiceover: (ShortProject, Float, Float) -> Unit,
     onImportVoiceoverAudio: (String, Uri) -> Unit,
     onStartShortRecording: (String) -> Unit,
@@ -372,6 +377,10 @@ fun VoiceStudioScreen(
                 onPickSampleFile = { samplePicker.launch(arrayOf("audio/*")) },
                 onClearSignature = onClearVoiceSignature,
                 onPolishRecordedVoiceover = { onPolishMicAudio(activeShort) },
+                cloneServerConfig = cloneServerConfig,
+                isTestingCloneServer = isTestingCloneServer,
+                onSaveCloneServer = onSaveCloneServer,
+                onTestCloneServer = onTestCloneServer,
                 onNotify = onNotify
             )
         }

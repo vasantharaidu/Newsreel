@@ -3,6 +3,7 @@ package com.example.data
 import java.util.Locale
 
 enum class VoiceProviderEngine(val displayName: String, val badge: String) {
+    CUSTOM_CLONE_SERVER("My Cloned Voice Server", "CLONE"),
     SARVAM_AI("Sarvam AI (bulbul:v2)", "SARVAM"),
     ELEVENLABS("ElevenLabs Multilingual v2", "11LABS"),
     GEMINI_AUDIO("Gemini Expressive TTS", "GEMINI"),

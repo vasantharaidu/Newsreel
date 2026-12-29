@@ -71,15 +71,20 @@ class NeuralVoiceEngine(
         return if (k.isNotBlank() && k != ELEVENLABS_PLACEHOLDER && !k.startsWith("YOUR_")) k else ""
     }
 
+    private val cloneClient = SelfHostedCloneClient(context)
+
     fun checkAvailability(userElevenLabsOverride: String = ""): EngineAvailabilityStatus {
+        val cloneReady = cloneClient.loadConfig().isReady && cloneClient.resolveSavedReferenceSample() != null
         val hasSarvam = resolveSarvamKey().isNotBlank()
         val hasEleven = resolveElevenLabsKey(userElevenLabsOverride).isNotBlank()
         val active = when {
+            cloneReady -> VoiceProviderEngine.CUSTOM_CLONE_SERVER
             hasSarvam -> VoiceProviderEngine.SARVAM_AI
             hasEleven -> VoiceProviderEngine.ELEVENLABS
             else -> VoiceProviderEngine.GEMINI_AUDIO
         }
         val label = when (active) {
+            VoiceProviderEngine.CUSTOM_CLONE_SERVER -> "My Cloned Voice Server active (IndicF5 / XTTS-v2)"
             VoiceProviderEngine.SARVAM_AI -> "Sarvam AI (bulbul:v2) active"
             VoiceProviderEngine.ELEVENLABS -> "ElevenLabs Multilingual v2 active"
             VoiceProviderEngine.GEMINI_AUDIO -> "Built-in Gemini + Free Device Voices (No Keys)"
@@ -108,6 +113,23 @@ class NeuralVoiceEngine(
         }
         outputFile.parentFile?.mkdirs()
         if (outputFile.exists()) outputFile.delete()
+
+        // 0. Priority: User-hosted open-source zero-shot Voice Clone Server (IndicF5 / XTTS-v2)
+        if (cloneClient.loadConfig().isReady && cloneClient.resolveSavedReferenceSample() != null) {
+            val cloneRes = cloneClient.synthesizeClonedWav(
+                text = safeText,
+                languageMix = languageMix,
+                speakingRate = (speakingRate * emotion.paceMultiplier).coerceIn(0.8f, 1.3f),
+                outputFile = outputFile
+            )
+            if (cloneRes.isSuccess) {
+                val dur = probeWavOrMediaDurationMs(outputFile)
+                return@withContext Result.success(
+                    SynthesizedClip(outputFile, dur, VoiceProviderEngine.CUSTOM_CLONE_SERVER)
+                )
+            }
+            Log.w(TAG, "Custom clone server failed, falling back: ${cloneRes.exceptionOrNull()?.message}")
+        }
 
         // 1. Primary: Sarvam AI (bulbul:v2)
         val sarvamKey = resolveSarvamKey()

@@ -17,6 +17,7 @@ import com.example.data.BroadcastMixConfig
 import com.example.data.BroadcastMixResult
 import com.example.data.CaptionSegment
 import com.example.data.CharacterCastAssignment
+import com.example.data.CloneServerConfig
 import com.example.data.ComedySkitPack
 import com.example.data.CopyrightFreeImageService
 import com.example.data.CopyrightGuardService
@@ -35,6 +36,7 @@ import com.example.data.NewsFeedRepository
 import com.example.data.NewsLanguage
 import com.example.data.RenderedBundle
 import com.example.data.SafeRealPhoto
+import com.example.data.SelfHostedCloneClient
 import com.example.data.ShortProject
 import com.example.data.ShortStatus
 import com.example.data.ShortsAiService
@@ -98,6 +100,7 @@ class StudioViewModel(
     private val audioHelper = AudioRecorderHelper(appContext)
     private val neuralVoiceEngine = NeuralVoiceEngine(appContext, audioHelper)
     private val voiceSampleMatcher = VoiceSampleMatcher(appContext)
+    private val cloneClient = SelfHostedCloneClient(appContext)
     private var ampJob: Job? = null
     private var musicPreviewJob: Job? = null
 
@@ -295,6 +298,12 @@ class StudioViewModel(
 
     private val _isPolishingMicAudio = MutableStateFlow(false)
     val isPolishingMicAudio: StateFlow<Boolean> = _isPolishingMicAudio.asStateFlow()
+
+    private val _cloneServerConfig = MutableStateFlow(cloneClient.loadConfig())
+    val cloneServerConfig: StateFlow<CloneServerConfig> = _cloneServerConfig.asStateFlow()
+
+    private val _isTestingCloneServer = MutableStateFlow(false)
+    val isTestingCloneServer: StateFlow<Boolean> = _isTestingCloneServer.asStateFlow()
 
     fun getVoiceEngineStatus(): EngineAvailabilityStatus =
         neuralVoiceEngine.checkAvailability(elevenLabsUserKey.value)
@@ -1892,6 +1901,53 @@ class StudioViewModel(
                 }
             } finally {
                 _isPolishingMicAudio.value = false
+            }
+        }
+    }
+
+    fun saveCloneServerConfig(config: CloneServerConfig) {
+        val clean = config.copy(
+            serverUrl = config.serverUrl.trim().trimEnd('/'),
+            bearerToken = config.bearerToken.trim()
+        )
+        cloneClient.saveConfig(clean)
+        _cloneServerConfig.value = clean
+        _toastMessage.value = if (clean.enabled) {
+            "Custom AI Voice Clone Server enabled!"
+        } else {
+            "Custom clone server paused (using free built-in voices)"
+        }
+    }
+
+    fun testAndSaveCloneServer(serverUrl: String, bearerToken: String) {
+        if (_isTestingCloneServer.value) return
+        viewModelScope.launch {
+            _isTestingCloneServer.value = true
+            try {
+                val res = cloneClient.testHealth(serverUrl, bearerToken)
+                res.onSuccess { status ->
+                    val next = CloneServerConfig(
+                        serverUrl = serverUrl.trim().trimEnd('/'),
+                        bearerToken = bearerToken.trim(),
+                        enabled = true,
+                        lastStatus = status
+                    )
+                    cloneClient.saveConfig(next)
+                    _cloneServerConfig.value = next
+                    _toastMessage.value = status
+                }.onFailure { err ->
+                    val next = _cloneServerConfig.value.copy(
+                        serverUrl = serverUrl.trim().trimEnd('/'),
+                        bearerToken = bearerToken.trim(),
+                        enabled = false,
+                        lastStatus = err.localizedMessage ?: "Connection failed"
+                    )
+                    cloneClient.saveConfig(next)
+                    _cloneServerConfig.value = next
+                    _toastMessage.value = err.localizedMessage ?: "Connection failed"
+                }
+            } finally {
+                _isTestingCloneServer.value = false
             }
         }
     }
