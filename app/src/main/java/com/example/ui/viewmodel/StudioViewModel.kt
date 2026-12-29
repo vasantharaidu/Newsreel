@@ -38,7 +38,9 @@ import com.example.data.RetentionScorecard
 import com.example.data.ShortsLengthPreset
 import com.example.data.SyncAccountManager
 import com.example.data.SyncAccountState
+import com.example.data.CaptionAccentColor
 import com.example.data.VideoFormatMode
+import com.example.data.VideoLayoutStyle
 import com.example.data.YouTubeChannelInfo
 import com.example.data.YouTubeFormat
 import com.example.data.YouTubeHookStyle
@@ -419,7 +421,11 @@ class StudioViewModel(
                     )
                     repository.createShort(project).onSuccess { newId ->
                         _activeShortId.value = newId
-                        val modeLabel = if (formatMode == VideoFormatMode.FULL) "8m+ Full Video" else "1m+ Short"
+                        val modeLabel = when (formatMode) {
+                            VideoFormatMode.FULL -> "8m+ Full Video"
+                            VideoFormatMode.NEWSLINE -> "4–6m Newsline"
+                            VideoFormatMode.SHORT -> "1m+ Short"
+                        }
                         _toastMessage.value = "$modeLabel ready! Fetching live news photos…"
                         onCreated(newId)
                         // Automatically fetch real copyright-free news photos for this story
@@ -429,6 +435,101 @@ class StudioViewModel(
                     }
                 }.onFailure { err ->
                     _toastMessage.value = err.localizedMessage ?: "AI script generation failed."
+                }
+            } finally {
+                _isGeneratingScript.value = false
+            }
+        }
+    }
+
+    /**
+     * Generates a complete 4-to-6 minute multi-headline Newsline TV bulletin combining
+     * today's top live RSS stories, natural newsroom narration, chapters, source citations,
+     * and YPP monetization-safe framing.
+     */
+    fun generateNewslineBulletin(
+        articles: List<NewsArticle>,
+        outputLanguage: NewsLanguage,
+        targetSeconds: Int = ShortsLengthPreset.NEWSLINE_300.seconds,
+        hookStyle: YouTubeHookStyle = YouTubeHookStyle.BREAKING_ALERT,
+        onCreated: (String) -> Unit
+    ) {
+        if (_isGeneratingScript.value) return
+        val topStories = YouTubeTrendEngine.rankArticlesByTrend(articles).take(7).map { it.first }
+        if (topStories.isEmpty()) {
+            _toastMessage.value = "Refresh the News Desk first to load live headlines."
+            return
+        }
+        viewModelScope.launch {
+            _isGeneratingScript.value = true
+            try {
+                val safeSeconds = targetSeconds.coerceIn(240, 360)
+                val aiResult = aiService.generateNewslineBulletin(
+                    articles = topStories,
+                    outputLanguage = outputLanguage,
+                    targetSeconds = safeSeconds,
+                    hookStyle = hookStyle
+                )
+                aiResult.onSuccess { generated ->
+                    val lead = topStories.first()
+                    val combinedSources = topStories.map { it.source }.distinct().take(4).joinToString(", ")
+                    val liveThumb = topStories.firstOrNull { it.imageUrl.startsWith("https://") }
+                    val kit = brandKit.value
+                    val useKit = kit.autoApplyToNewShorts
+                    val project = ShortProject(
+                        userId = currentUserId,
+                        title = generated.title,
+                        sourceHeadline = "Top ${topStories.size} Headlines: ${lead.title}".take(280),
+                        sourceUrl = lead.link.take(480),
+                        sourceName = combinedSources.ifBlank { lead.source }.take(110),
+                        sourceAuthor = "NewsReel Studio Newsroom",
+                        sourcePublishedLabel = "Today's Bulletin",
+                        sourceImageUrl = liveThumb?.imageUrl.orEmpty().take(580),
+                        sourceImageCredit = liveThumb?.imageCredit.orEmpty().ifBlank { liveThumb?.source.orEmpty() }.take(220),
+                        videoFormatMode = VideoFormatMode.NEWSLINE.code,
+                        language = outputLanguage.name,
+                        category = "Newsline",
+                        hook = generated.hook,
+                        scriptBody = generated.scriptBody,
+                        cta = generated.cta,
+                        youtubeTitle = generated.youtubeTitle,
+                        youtubeDescription = generated.youtubeDescription,
+                        hashtags = generated.hashtags,
+                        backgroundPreset = BackgroundPreset.STUDIO.name,
+                        captions = generated.captions,
+                        editConfig = VideoEditConfig(
+                            templatePreset = if (useKit) kit.defaultTemplate else NewsTemplate.BREAKING_RED_BANNER.name,
+                            layoutStyle = VideoLayoutStyle.TICKER_BROADCAST.name,
+                            captionAccentColor = if (useKit) kit.defaultAccentColor else CaptionAccentColor.AMBER_GOLD.name,
+                            badgeText = "NEWSLINE",
+                            musicTrack = if (useKit) kit.defaultMusicTrack else MusicTrack.BREAKING_PULSE.name,
+                            brandLogoFileName = if (useKit) kit.logoFileName else "",
+                            brandWatermarkEnabled = if (useKit) kit.watermarkEnabled else false,
+                            karaokeCaptions = true,
+                            showProgressBar = true,
+                            showTickerBar = true,
+                            introBumperEnabled = true,
+                            outroBumperEnabled = true,
+                            showSourceCredit = true,
+                            viewerQuestion = generated.viewerQuestion,
+                            viewerOptionA = generated.viewerOptionA,
+                            viewerOptionB = generated.viewerOptionB,
+                            showViewerQuestion = generated.viewerQuestion.isNotBlank()
+                        ),
+                        audioDurationMs = generated.estimatedDurationMs,
+                        thumbnailHook = generated.thumbnailHook,
+                        status = ShortStatus.SCRIPT_READY.name
+                    )
+                    repository.createShort(project).onSuccess { newId ->
+                        _activeShortId.value = newId
+                        _toastMessage.value = "${safeSeconds / 60}m Newsline (${topStories.size} stories) ready! Fetching photos…"
+                        onCreated(newId)
+                        autoBuildRealPhotoSlideshow(project.copy(id = newId), project.editConfig)
+                    }.onFailure { err ->
+                        _toastMessage.value = "Failed to save Newsline: ${err.localizedMessage}"
+                    }
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Newsline generation failed."
                 }
             } finally {
                 _isGeneratingScript.value = false
@@ -450,7 +551,11 @@ class StudioViewModel(
                     "editConfig" to nextCfg.toFirestoreMap()
                 )
             ).onSuccess {
-                _toastMessage.value = "Optimized title, #Shorts tags & kinetic captions!"
+                _toastMessage.value = if (short.isWidescreenVideo) {
+                    "Optimized title, tags & captions for YouTube!"
+                } else {
+                    "Optimized title, #Shorts tags & kinetic captions!"
+                }
             }.onFailure { err ->
                 _toastMessage.value = "Optimization failed: ${err.localizedMessage}"
             }
@@ -1225,7 +1330,7 @@ class StudioViewModel(
             _isUploadingToYouTube.value = true
             _youTubeUploadProgress.value = 0.05f
             try {
-                val targetFmt = if (short.isFullVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
+                val targetFmt = if (short.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
                 var mp4File = _recentBundles.value
                     .firstOrNull { it.format == targetFmt && it.mp4File.exists() }
                     ?.mp4File

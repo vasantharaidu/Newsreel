@@ -80,10 +80,11 @@ private data class FreeVoicePreset(
 )
 
 private val FREE_VOICE_PRESETS = listOf(
-    FreeVoicePreset("News Anchor", 1.0f, 1.04f),
-    FreeVoicePreset("Deep Breaking", 0.85f, 0.96f),
-    FreeVoicePreset("Fast Shorts", 1.06f, 1.18f),
-    FreeVoicePreset("Warm Digest", 0.96f, 0.98f)
+    FreeVoicePreset("News Anchor", 0.98f, 0.96f),
+    FreeVoicePreset("Prime Newsroom", 0.93f, 0.95f),
+    FreeVoicePreset("Deep Breaking", 0.86f, 0.94f),
+    FreeVoicePreset("Fast Shorts", 1.04f, 1.12f),
+    FreeVoicePreset("Warm Digest", 0.97f, 0.95f)
 )
 
 @Composable
@@ -100,8 +101,8 @@ fun VoiceStudioScreen(
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var freePitch by remember { mutableFloatStateOf(1.0f) }
-    var freeRate by remember { mutableFloatStateOf(1.04f) }
+    var freePitch by remember { mutableFloatStateOf(0.98f) }
+    var freeRate by remember { mutableFloatStateOf(0.96f) }
     var selectedPresetLabel by remember { mutableStateOf("News Anchor") }
 
     val audioPicker = rememberLauncherForActivityResult(

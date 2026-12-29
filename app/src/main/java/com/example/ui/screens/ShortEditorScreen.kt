@@ -166,7 +166,7 @@ fun ShortEditorScreen(
 
     var studioMode by remember { mutableStateOf(StudioMode.QUICK) }
     var previewFormat by remember(activeShort.id) {
-        mutableStateOf(if (activeShort.isFullVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16)
+        mutableStateOf(if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16)
     }
     var isPlaying by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0.0f) }
@@ -516,8 +516,13 @@ fun ShortEditorScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val formatLabel = when {
+                            activeShort.isFullVideo -> "FULL VIDEO (8m+)"
+                            activeShort.isNewsline -> "NEWSLINE (4–6m)"
+                            else -> "SHORT (1m+)"
+                        }
                         Text(
-                            text = "${if (activeShort.isFullVideo) "FULL VIDEO (8m+)" else "SHORT (1m+)"} • ${activeShort.wordCount} words • ${activeShort.estimatedMinutesLabel}",
+                            text = "$formatLabel • ${activeShort.wordCount} words • ${activeShort.estimatedMinutesLabel}",
                             style = MaterialTheme.typography.labelLarge,
                             color = CaptionAmber
                         )

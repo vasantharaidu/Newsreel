@@ -112,7 +112,13 @@ fun NewsDeskScreen(
         sourcePublishedLabel: String,
         sourceImageUrl: String,
         sourceImageCredit: String
-    ) -> Unit
+    ) -> Unit,
+    onGenerateNewsline: (
+        articles: List<NewsArticle>,
+        outputLanguage: NewsLanguage,
+        targetSeconds: Int,
+        hookStyle: YouTubeHookStyle
+    ) -> Unit = { _, _, _, _ -> }
 ) {
     var showCustomComposer by remember { mutableStateOf(false) }
     var targetOutputLang by remember { mutableStateOf(selectedLanguage) }
@@ -265,15 +271,23 @@ fun NewsDeskScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Format & Duration (Min 1m Shorts • Min 8m Full Video)",
+                                text = "Format & Duration (1m+ Short • 4–6m Newsline • 8m+ Full)",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = CaptionAmber
                             )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 VideoFormatMode.entries.forEach { mode ->
+                                    val selectedColor = when (mode) {
+                                        VideoFormatMode.FULL -> VoiceCyan
+                                        VideoFormatMode.NEWSLINE -> CaptionAmber
+                                        VideoFormatMode.SHORT -> BroadcastRed
+                                    }
+                                    val selectedInk = if (mode == VideoFormatMode.SHORT) InkPrimary else Color(0xFF04141A)
                                     FilterChip(
                                         selected = selectedMode == mode,
                                         onClick = {
@@ -282,8 +296,8 @@ fun NewsDeskScreen(
                                         },
                                         label = { Text(mode.label) },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = if (mode == VideoFormatMode.FULL) VoiceCyan else BroadcastRed,
-                                            selectedLabelColor = if (mode == VideoFormatMode.FULL) Color(0xFF04141A) else InkPrimary
+                                            selectedContainerColor = selectedColor,
+                                            selectedLabelColor = selectedInk
                                         ),
                                         modifier = Modifier.testTag("format_mode_${mode.code.lowercase()}")
                                     )
@@ -339,6 +353,77 @@ fun NewsDeskScreen(
                 }
             }
 
+            if (newsState is UiState.Success && newsState.data.isNotEmpty()) {
+                item {
+                    val bulletinSeconds = if (selectedMode == VideoFormatMode.NEWSLINE) selectedLength.seconds else ShortsLengthPreset.NEWSLINE_300.seconds
+                    val storyCount = minOf(newsState.data.size, 7)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Daily Newsline Bulletin (4–6 min)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = CaptionAmber
+                                )
+                                Surface(
+                                    color = StudioGreen.copy(alpha = 0.2f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "AD-SAFE • YPP",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StudioGreen,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Combines top $storyCount live headlines into one ${bulletinSeconds / 60}-min newsroom report with natural anchor voice, retention hooks, chapters & source citations.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkPrimary
+                            )
+                            Button(
+                                onClick = {
+                                    onGenerateNewsline(
+                                        newsState.data,
+                                        targetOutputLang,
+                                        bulletinSeconds,
+                                        selectedHookStyle
+                                    )
+                                },
+                                enabled = !isGenerating,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CaptionAmber,
+                                    contentColor = Color(0xFF0B0E14)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("build_newsline_bulletin_button")
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Build ${bulletinSeconds / 60}-Min Newsline ($storyCount Headlines)",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (isGenerating) {
                 item {
                     Surface(
@@ -358,16 +443,16 @@ fun NewsDeskScreen(
                             )
                             Column {
                                 Text(
-                                    text = if (selectedMode == VideoFormatMode.FULL) {
-                                        "AI Producer is writing your ${selectedLength.label} Full Video…"
-                                    } else {
-                                        "AI Producer is writing your ${selectedLength.label} Short…"
+                                    text = when (selectedMode) {
+                                        VideoFormatMode.FULL -> "AI Anchor is writing your ${selectedLength.label} Full Video…"
+                                        VideoFormatMode.NEWSLINE -> "AI Newsroom is building your 4–6m Newsline…"
+                                        VideoFormatMode.SHORT -> "AI Producer is writing your ${selectedLength.label} Short…"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = InkPrimary
                                 )
                                 Text(
-                                    text = "Building full script, timed captions, source credit & live photos",
+                                    text = "Natural voice script, chapters, hooks, source credits & live photos",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -590,8 +675,11 @@ fun NewsDeskScreen(
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (selectedMode == VideoFormatMode.FULL) "Generate ${selectedLength.label} Full Video"
-                        else "Generate ${selectedLength.label} Short"
+                        when (selectedMode) {
+                            VideoFormatMode.FULL -> "Generate ${selectedLength.label} Full Video"
+                            VideoFormatMode.NEWSLINE -> "Generate ${selectedLength.label} Newsline"
+                            VideoFormatMode.SHORT -> "Generate ${selectedLength.label} Short"
+                        }
                     )
                 }
             }
@@ -856,7 +944,10 @@ private fun NewsArticleCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (selectedMode == VideoFormatMode.FULL) "Make $selectedLengthLabel" else "Make Short",
+                        text = when (selectedMode) {
+                            VideoFormatMode.FULL, VideoFormatMode.NEWSLINE -> "Make $selectedLengthLabel"
+                            VideoFormatMode.SHORT -> "Make Short"
+                        },
                         style = MaterialTheme.typography.labelLarge
                     )
                 }

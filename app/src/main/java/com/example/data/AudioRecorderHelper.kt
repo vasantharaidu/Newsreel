@@ -191,15 +191,17 @@ class AudioRecorderHelper(private val context: Context) {
     }
 
     /**
-     * Synthesizes a 100% FREE Tamil or English voiceover audio file using on-device TTS
-     * (zero API key, zero cost). Saves a real playable WAV file inside filesDir/audio.
+     * Synthesizes a 100% FREE natural broadcast-style Tamil or English voiceover audio file
+     * using on-device TTS (zero API key, zero cost). Automatically picks the highest-quality
+     * neural/enhanced voice installed, cleans markdown/URLs, chunks long 4–8+ minute scripts
+     * cleanly, and merges them into one seamless WAV with natural news anchor pauses.
      */
     suspend fun synthesizeFreeVoiceoverToFile(
         text: String,
         language: NewsLanguage,
         fileName: String,
-        pitch: Float = 1.0f,
-        speechRate: Float = 1.0f
+        pitch: Float = 0.98f,
+        speechRate: Float = 0.96f
     ): Result<Pair<File, Long>> = withContext(Dispatchers.Main) {
         val dir = File(context.filesDir, "audio").apply { mkdirs() }
         val outFile = File(dir, fileName)
@@ -224,34 +226,66 @@ class AudioRecorderHelper(private val context: Context) {
         }
 
         applyTtsLanguage(language)
-        engine.setPitch(pitch.coerceIn(0.6f, 1.5f))
-        engine.setSpeechRate(speechRate.coerceIn(0.6f, 1.5f))
+        engine.setPitch(pitch.coerceIn(0.65f, 1.4f))
+        engine.setSpeechRate(speechRate.coerceIn(0.7f, 1.4f))
 
-        val utteranceId = "free_vo_${System.currentTimeMillis()}"
-        val synthOk = suspendCancellableCoroutine { cont ->
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?) {
-                    if (id == utteranceId && cont.isActive) cont.resume(true)
-                }
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String?) {
-                    if (id == utteranceId && cont.isActive) cont.resume(false)
-                }
-                override fun onError(id: String?, errorCode: Int) {
-                    if (id == utteranceId && cont.isActive) cont.resume(false)
-                }
-            })
-            val res = engine.synthesizeToFile(text.take(3500), null, outFile, utteranceId)
-            if (res != TextToSpeech.SUCCESS && cont.isActive) {
-                cont.resume(false)
-            }
-            cont.invokeOnCancellation {
-                try { engine.stop() } catch (_: Exception) {}
-            }
+        val cleanScript = sanitizeForNaturalSpeech(text)
+        val chunks = splitIntoSpeechChunks(cleanScript, maxChunkChars = 2200)
+        if (chunks.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalStateException("Script is empty. Generate or enter news narration first.")
+            )
         }
 
-        if (!synthOk || !outFile.exists() || outFile.length() < 512L) {
+        val tempFiles = mutableListOf<File>()
+        try {
+            for ((idx, chunk) in chunks.withIndex()) {
+                val partFile = if (chunks.size == 1) outFile else File(dir, "tmp_tts_${System.currentTimeMillis()}_$idx.wav")
+                if (partFile.exists()) partFile.delete()
+                val utteranceId = "free_vo_${System.currentTimeMillis()}_$idx"
+                val synthOk = suspendCancellableCoroutine { cont ->
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) {
+                            if (id == utteranceId && cont.isActive) cont.resume(true)
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            if (id == utteranceId && cont.isActive) cont.resume(false)
+                        }
+                        override fun onError(id: String?, errorCode: Int) {
+                            if (id == utteranceId && cont.isActive) cont.resume(false)
+                        }
+                    })
+                    val res = engine.synthesizeToFile(chunk, null, partFile, utteranceId)
+                    if (res != TextToSpeech.SUCCESS && cont.isActive) {
+                        cont.resume(false)
+                    }
+                    cont.invokeOnCancellation {
+                        try { engine.stop() } catch (_: Exception) {}
+                    }
+                }
+                if (!synthOk || !partFile.exists() || partFile.length() < 256L) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Could not synthesize segment ${idx + 1}. Try recording with your mic instead.")
+                    )
+                }
+                if (chunks.size > 1) tempFiles.add(partFile)
+            }
+
+            if (tempFiles.isNotEmpty()) {
+                val mergedOk = withContext(Dispatchers.IO) {
+                    mergeWavFilesWithPause(tempFiles, outFile, pauseMs = 380)
+                }
+                if (!mergedOk) {
+                    tempFiles.first().copyTo(outFile, overwrite = true)
+                }
+            }
+        } finally {
+            tempFiles.forEach { runCatching { it.delete() } }
+        }
+
+        if (!outFile.exists() || outFile.length() < 512L) {
             return@withContext Result.failure(
                 IllegalStateException("Could not synthesize free voiceover audio. Try recording with your mic instead.")
             )
@@ -263,16 +297,132 @@ class AudioRecorderHelper(private val context: Context) {
         Result.success(outFile to durationMs)
     }
 
+    private fun sanitizeForNaturalSpeech(raw: String): String =
+        raw.replace(Regex("https?://\\S+"), "")
+            .replace(Regex("[#*_`~>•▪■]+"), " ")
+            .replace(Regex("\\s*\\n+\\s*"), ". ")
+            .replace(Regex("\\.{2,}"), ".")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+
+    private fun splitIntoSpeechChunks(text: String, maxChunkChars: Int): List<String> {
+        if (text.isBlank()) return emptyList()
+        if (text.length <= maxChunkChars) return listOf(text)
+        val sentences = text.split(Regex("(?<=[.!?।])\\s+"))
+        val chunks = mutableListOf<String>()
+        val buf = StringBuilder()
+        for (s in sentences) {
+            val trimmed = s.trim()
+            if (trimmed.isEmpty()) continue
+            if (buf.isNotEmpty() && buf.length + trimmed.length + 1 > maxChunkChars) {
+                chunks.add(buf.toString().trim())
+                buf.setLength(0)
+            }
+            if (trimmed.length > maxChunkChars) {
+                trimmed.chunked(maxChunkChars).forEach { part ->
+                    if (buf.isNotEmpty()) {
+                        chunks.add(buf.toString().trim())
+                        buf.setLength(0)
+                    }
+                    chunks.add(part)
+                }
+            } else {
+                if (buf.isNotEmpty()) buf.append(' ')
+                buf.append(trimmed)
+            }
+        }
+        if (buf.isNotEmpty()) chunks.add(buf.toString().trim())
+        return chunks
+    }
+
+    /** Concatenates 16-bit PCM WAV files sharing the same header format with silence padding. */
+    private fun mergeWavFilesWithPause(parts: List<File>, output: File, pauseMs: Int): Boolean {
+        return runCatching {
+            val firstBytes = parts.first().readBytes()
+            if (firstBytes.size <= 44) return false
+            val header = firstBytes.copyOfRange(0, 44)
+            val byteRate = readLeInt(header, 28).coerceAtLeast(16_000)
+            val blockAlign = readLeShort(header, 32).coerceAtLeast(2)
+            val rawPauseBytes = (byteRate * pauseMs) / 1000
+            val pauseBytes = rawPauseBytes - (rawPauseBytes % blockAlign)
+            val silence = ByteArray(pauseBytes.coerceAtLeast(0))
+
+            var totalPcmBytes = 0
+            val pcmChunks = parts.mapNotNull { file ->
+                val data = file.readBytes()
+                if (data.size <= 44) null else data.copyOfRange(44, data.size)
+            }
+            if (pcmChunks.isEmpty()) return false
+            pcmChunks.forEachIndexed { idx, chunk ->
+                totalPcmBytes += chunk.size
+                if (idx < pcmChunks.lastIndex) totalPcmBytes += silence.size
+            }
+
+            writeLeInt(header, 4, totalPcmBytes + 36)
+            writeLeInt(header, 40, totalPcmBytes)
+            output.outputStream().buffered().use { out ->
+                out.write(header)
+                pcmChunks.forEachIndexed { idx, chunk ->
+                    out.write(chunk)
+                    if (idx < pcmChunks.lastIndex && silence.isNotEmpty()) {
+                        out.write(silence)
+                    }
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun readLeInt(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+
+    private fun readLeShort(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun writeLeInt(bytes: ByteArray, offset: Int, value: Int) {
+        bytes[offset] = (value and 0xFF).toByte()
+        bytes[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        bytes[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        bytes[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
     private fun applyTtsLanguage(language: NewsLanguage) {
+        val engine = tts ?: return
         val locale = when (language) {
             NewsLanguage.TAMIL, NewsLanguage.BILINGUAL -> Locale.forLanguageTag("ta-IN")
             NewsLanguage.ENGLISH -> Locale.forLanguageTag("en-IN")
         }
-        val res = tts?.setLanguage(locale)
-        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            tts?.language = Locale.US
+        val res = engine.setLanguage(locale)
+        val effectiveLocale = if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+            engine.language = Locale.US
+            Locale.US
+        } else locale
+
+        // Prefer natural/neural/studio high-quality voice matching effectiveLocale
+        runCatching {
+            val matching = engine.voices?.filter { v ->
+                v.locale.language.equals(effectiveLocale.language, ignoreCase = true) &&
+                    !v.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            }.orEmpty()
+            val bestVoice = matching.maxByOrNull { v ->
+                var score = v.quality
+                val n = v.name.lowercase()
+                if (v.locale.country.equals(effectiveLocale.country, ignoreCase = true)) score += 200
+                if ("neural" in n || "wavenet" in n || "studio" in n) score += 300
+                if ("local" in n || !v.isNetworkConnectionRequired) score += 100
+                if ("tpd" in n || "x-tad" in n || "x-tac" in n) score += 40
+                score
+            }
+            if (bestVoice != null) {
+                engine.voice = bestVoice
+            }
         }
-        tts?.setSpeechRate(1.02f)
+        engine.setSpeechRate(0.96f)
+        engine.setPitch(0.98f)
     }
 
     private fun releaseRecorder() {

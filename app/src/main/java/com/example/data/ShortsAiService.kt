@@ -76,14 +76,13 @@ class ShortsAiService {
 
     private val systemPrompt = content {
         text(
-            "You are an expert Tamil and English YouTube Shorts news producer optimizing for the YouTube algorithm. " +
-                "Follow proven YouTube Shorts retention rules: " +
-                "(1) Start at 0s with a pattern-interrupt hook—NEVER start with 'Hello guys', 'Welcome back', or 'Vanakkam'. " +
-                "(2) Keep every visual/caption beat fast (4-8 words, changing every 2.5-3.5 seconds). " +
-                "(3) Include a subtle mid-script curiosity re-hook around the 50% mark so viewers do not swipe away. " +
-                "(4) Make the final CTA loop seamlessly back into the opening line or spark comments. " +
-                "(5) Keep youtubeTitle punchy and under 70 characters including #Shorts so it never truncates on mobile. " +
-                "Never invent false facts beyond the supplied story."
+            "You are an expert senior Tamil and English TV newsroom anchor and YouTube producer optimizing for high retention, natural spoken narration, and YouTube Partner Program (YPP) monetization safety. " +
+                "Follow these strict rules: " +
+                "(1) Start at 0s with a gripping headline tease or pattern-interrupt hook—NEVER start with 'Hello guys', 'Welcome back', or 'Vanakkam'. " +
+                "(2) Write strictly for natural human-sounding voiceover: short breathable sentences, natural commas and periods for anchor pauses, NO markdown symbols (*, #, bullet dashes), NO emojis inside scriptBody/hook/cta, NO URLs inside spoken script. " +
+                "(3) Keep every story transformative, factual, neutral, and advertiser-friendly (green-dollar safe): explicit source attribution ('According to ...'), zero graphic violence, zero hate speech, zero fabricated quotes or fake stats, zero spammy clickbait. " +
+                "(4) Add mid-script curiosity re-hooks between stories so viewers stay until the final headline and comment. " +
+                "(5) Keep youtubeTitle punchy and click-worthy (50-72 chars) without ALL CAPS spam."
         )
     }
 
@@ -157,34 +156,42 @@ class ShortsAiService {
         sourceAuthor: String = ""
     ): Result<GeneratedShortScript> {
         return try {
-            val safeTargetSeconds = if (formatMode == VideoFormatMode.FULL) {
-                targetSeconds.coerceIn(480, 900)
-            } else {
-                targetSeconds.coerceIn(60, 180)
+            val safeTargetSeconds = when (formatMode) {
+                VideoFormatMode.FULL -> targetSeconds.coerceIn(480, 900)
+                VideoFormatMode.NEWSLINE -> targetSeconds.coerceIn(240, 360)
+                VideoFormatMode.SHORT -> targetSeconds.coerceIn(60, 180)
             }
-            val targetWords = if (formatMode == VideoFormatMode.FULL) {
-                (safeTargetSeconds * 2.4).toInt().coerceAtLeast(1150)
-            } else {
-                (safeTargetSeconds * 2.5).toInt().coerceAtLeast(150)
+            val targetWords = when (formatMode) {
+                VideoFormatMode.FULL -> (safeTargetSeconds * 2.4).toInt().coerceAtLeast(1150)
+                VideoFormatMode.NEWSLINE -> (safeTargetSeconds * 2.5).toInt().coerceAtLeast(620)
+                VideoFormatMode.SHORT -> (safeTargetSeconds * 2.5).toInt().coerceAtLeast(150)
             }
-            val minDurationMs = if (formatMode == VideoFormatMode.FULL) 480_000L else 60_000L
-            val maxDurationMs = if (formatMode == VideoFormatMode.FULL) 960_000L else 240_000L
+            val minDurationMs = when (formatMode) {
+                VideoFormatMode.FULL -> 480_000L
+                VideoFormatMode.NEWSLINE -> 240_000L
+                VideoFormatMode.SHORT -> 60_000L
+            }
+            val maxDurationMs = when (formatMode) {
+                VideoFormatMode.FULL -> 960_000L
+                VideoFormatMode.NEWSLINE -> 420_000L
+                VideoFormatMode.SHORT -> 240_000L
+            }
 
             val langInstruction = when (outputLanguage) {
                 NewsLanguage.TAMIL -> "Write hook, scriptBody, cta, and captions in crisp natural spoken Tamil script (தமிழ்). Keep youtubeTitle readable in Tamil/English mix."
-                NewsLanguage.ENGLISH -> "Write hook, scriptBody, cta, captions, and youtube metadata in punchy broadcast English."
-                NewsLanguage.BILINGUAL -> "Write spoken narration in natural Tamil + English mix (bilingual newsroom style), with each caption pairing a short crisp Tamil or English punchline."
+                NewsLanguage.ENGLISH -> "Write hook, scriptBody, cta, captions, and youtube metadata in warm, authoritative broadcast English."
+                NewsLanguage.BILINGUAL -> "Write spoken narration in natural Tamil + English mix (bilingual newsroom anchor style), with each caption pairing a short crisp Tamil or English punchline."
             }
             val trendTagHint = if (suggestedHashtags.isNotEmpty()) {
                 "Prefer high-velocity hashtags such as: ${suggestedHashtags.joinToString(" ")}"
-            } else if (formatMode == VideoFormatMode.FULL) {
-                "Include 5-7 high-velocity Tamil/English news hashtags (do not force #Shorts)."
+            } else if (formatMode != VideoFormatMode.SHORT) {
+                "Include 6-8 targeted Tamil/English news hashtags (do not force #Shorts)."
             } else {
                 "Include #Shorts plus 4-6 high-velocity Tamil/English news hashtags."
             }
 
-            val formatBlock = if (formatMode == VideoFormatMode.FULL) {
-                """
+            val formatBlock = when (formatMode) {
+                VideoFormatMode.FULL -> """
                 FORMAT: Full-Length YouTube News Video (minimum 8 minutes / $safeTargetSeconds seconds).
                 MINIMUM LENGTH: scriptBody MUST be a rich, thorough, newsroom-style broadcast script of AT LEAST $targetWords words (~${safeTargetSeconds / 60} minutes spoken).
                 Structure scriptBody with clear spoken chapter transitions:
@@ -195,11 +202,23 @@ class ShortsAiService {
                 5. Key Perspectives & Questions (multiple viewpoints, no invented quotes)
                 6. What Happens Next (upcoming dates, decisions, or watchpoints)
                 7. Viewer Debate & Takeaways
-                Generate 24 to 40 evenly paced key-highlight caption beats covering the full $safeTargetSeconds seconds.
+                Generate 28 to 48 evenly paced key-highlight caption beats covering the full $safeTargetSeconds seconds.
                 Include chapter timestamps in youtubeDescription (00:00 Intro, etc.).
                 """.trimIndent()
-            } else {
-                """
+                VideoFormatMode.NEWSLINE -> """
+                FORMAT: Newsline Broadcast Report (4 to 6 minutes / $safeTargetSeconds seconds).
+                MINIMUM LENGTH: scriptBody MUST be an engaging, natural TV news anchor script of AT LEAST $targetWords words (~${safeTargetSeconds / 60} minutes spoken).
+                Structure:
+                1. Cold Open Hook (strong headline tease + why viewers should stay to the end)
+                2. Detailed Newsroom Report (verified facts, source credit, background context)
+                3. Mid-video Retention Tease ("Coming up next: what this changes for your daily life")
+                4. Deep Analysis & Key Numbers/Impacts
+                5. Quick Summary & What to Watch Next
+                6. Natural Comment Question & Subscribe CTA
+                Generate 28 to 45 sequentially timed caption beats covering the full $safeTargetSeconds seconds.
+                Include chapter timestamps in youtubeDescription (00:00 Headlines, etc.) and advertiser-friendly phrasing for YPP monetization.
+                """.trimIndent()
+                VideoFormatMode.SHORT -> """
                 FORMAT: YouTube Shorts (minimum 1 minute / $safeTargetSeconds seconds).
                 MINIMUM LENGTH: scriptBody MUST be AT LEAST $targetWords words so spoken voiceover runs at least 60 seconds.
                 Structure: 0-3s pattern-interrupt hook -> verified facts -> why it matters -> mid-script curiosity re-hook -> takeaway -> looping CTA.
@@ -360,6 +379,196 @@ class ShortsAiService {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to generate short script", e)
             Result.failure(IllegalStateException(e.localizedMessage ?: "AI script generation failed."))
+        }
+    }
+
+    /**
+     * Builds a cohesive 4-to-6 minute multi-headline Newsline TV bulletin from live RSS stories.
+     * Engineered for natural news anchor voiceover, high YouTube retention, chapter indexing,
+     * explicit source citations, and YouTube Partner Program (YPP) monetization safety.
+     */
+    suspend fun generateNewslineBulletin(
+        articles: List<NewsArticle>,
+        outputLanguage: NewsLanguage,
+        targetSeconds: Int = 300,
+        hookStyle: YouTubeHookStyle = YouTubeHookStyle.BREAKING_ALERT
+    ): Result<GeneratedShortScript> {
+        val selected = articles.take(8)
+        if (selected.isEmpty()) {
+            return Result.failure(IllegalStateException("No news headlines available yet. Refresh the News Desk first."))
+        }
+        return try {
+            val safeTargetSeconds = targetSeconds.coerceIn(240, 360)
+            val targetWords = (safeTargetSeconds * 2.5).toInt().coerceAtLeast(650)
+            val minDurationMs = 240_000L
+            val maxDurationMs = 420_000L
+
+            val langInstruction = when (outputLanguage) {
+                NewsLanguage.TAMIL -> "Deliver the entire newsroom bulletin in smooth, crisp, natural spoken Tamil (தமிழ்) like a prime-time Tamil TV news anchor. Keep youtubeTitle readable in Tamil/English mix."
+                NewsLanguage.ENGLISH -> "Deliver the entire newsroom bulletin in warm, authoritative, natural broadcast English like a prime-time global news anchor."
+                NewsLanguage.BILINGUAL -> "Deliver the newsroom bulletin in polished bilingual Tamil + English newsroom anchor style, naturally blending headlines and analysis."
+            }
+
+            val storiesBrief = selected.mapIndexed { idx, a ->
+                val author = if (a.author.isNotBlank()) " | By ${a.author}" else ""
+                val url = if (a.link.startsWith("https://")) " | URL: ${a.link}" else ""
+                "STORY ${idx + 1} [${a.category}] (${a.source}$author, ${a.publishedLabel}$url):\nHeadline: ${a.title}\nDetails: ${a.summary.ifBlank { a.title }}"
+            }.joinToString("\n\n")
+
+            val prompt = """
+                You are anchoring a flagship ${safeTargetSeconds / 60}-minute daily newsroom broadcast called "Newsline" covering ALL ${selected.size} top stories below.
+                TARGET LENGTH: $safeTargetSeconds seconds (~${safeTargetSeconds / 60} minutes).
+                MINIMUM LENGTH: scriptBody MUST be AT LEAST $targetWords words written strictly for NATURAL SPOKEN VOICEOVER (smooth sentences, natural commas for breath pauses, NO markdown symbols, NO emojis, NO bullet characters, NO raw URLs inside scriptBody).
+
+                NEWSROOM FORMAT & YOUTUBE RETENTION STRUCTURE:
+                1. Cold Open Hook (0:00–0:20): Fast, high-energy teaser of the top 3 biggest stories + a curiosity line ("and stay till our final headline because..."). Zero slow greetings.
+                2. Full Coverage of Every Story (1 through ${selected.size}):
+                   - Use natural newsroom transitions ("Moving to our next major headline...", "In technology news...", "Meanwhile, here is what markets are watching...").
+                   - Attribute every story naturally ("According to [Source]...").
+                   - Explain clearly what happened, why it matters to viewers, and what to watch next.
+                   - Add a mid-show retention re-hook around the halfway mark.
+                3. Quick Flash Recap (20 seconds): Crisp rapid-fire summary of all headlines covered.
+                4. Natural Closing Question & Subscribe CTA: Invite viewers to vote/comment and subscribe for daily Newsline updates.
+
+                MONETIZATION & YPP SAFETY:
+                - Ensure 100% advertiser-friendly (green-dollar safe), objective, transformative journalism.
+                - Zero graphic shock descriptions, zero false statistics, zero invented quotes, zero spammy ALL CAPS titles.
+                - Craft a high-CTR, curiosity-driven youtubeTitle (52–72 chars) highlighting the top story plus "Top ${selected.size} News Headlines".
+                - Include complete YouTube Chapter Timestamps in youtubeDescription starting at 00:00 (e.g. 00:00 Top Headlines, 00:25 Story 1, ...).
+                - Generate 32 to 54 sequentially timed caption beats (5–10 crisp words each) spanning 0ms to ${safeTargetSeconds * 1000}ms.
+
+                Language directive: $langInstruction
+                Hook style (${hookStyle.label}): ${hookStyle.promptDirective}
+
+                TODAY'S LIVE HEADLINES:
+                $storiesBrief
+            """.trimIndent()
+
+            val jsonString = runWithFallback { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) buffer.append(delta)
+                }
+                buffer.toString()
+            }
+
+            if (jsonString.isBlank()) {
+                return Result.failure(IllegalStateException("AI returned an empty Newsline script."))
+            }
+
+            val json = JSONObject(jsonString)
+            val hashtagsArr = json.optJSONArray("hashtags")
+            val hashtags = buildList {
+                if (hashtagsArr != null) {
+                    for (i in 0 until minOf(hashtagsArr.length(), 10)) {
+                        val tag = hashtagsArr.optString(i).trim()
+                        if (tag.isNotBlank()) add(if (tag.startsWith("#")) tag else "#$tag")
+                    }
+                }
+            }.ifEmpty {
+                listOf("#Newsline", "#DailyNews", "#TamilNews", "#IndiaNews", "#BreakingNews", "#TopHeadlines")
+            }
+
+            val captionsArr = json.optJSONArray("captions")
+            val parsedCaptions = buildList {
+                if (captionsArr != null) {
+                    var cursor = 0L
+                    for (i in 0 until minOf(captionsArr.length(), 160)) {
+                        val obj = captionsArr.optJSONObject(i) ?: continue
+                        val rawStart = obj.optLong("startMs", cursor).coerceAtLeast(cursor)
+                        val rawEnd = obj.optLong("endMs", rawStart + 4500L).coerceAtLeast(rawStart + 1200L)
+                        val text = obj.optString("text").trim()
+                        if (text.isNotBlank()) {
+                            add(
+                                CaptionSegment(
+                                    startMs = rawStart,
+                                    endMs = rawEnd,
+                                    text = text.take(160),
+                                    accentWord = obj.optString("accentWord").trim().take(40)
+                                )
+                            )
+                            cursor = rawEnd
+                        }
+                    }
+                }
+            }
+
+            val rawBody = json.optString("scriptBody").trim()
+            val estimatedMs = json.optLong("estimatedDurationMs", safeTargetSeconds * 1000L)
+                .coerceIn(minDurationMs, maxDurationMs)
+            val finalDurationMs = maxOf(minDurationMs, parsedCaptions.lastOrNull()?.endMs ?: estimatedMs)
+                .coerceAtMost(maxDurationMs)
+
+            val finalCaptions = if (parsedCaptions.size >= 6) {
+                val currentEnd = parsedCaptions.last().endMs.coerceAtLeast(1L)
+                if (currentEnd < minDurationMs) {
+                    val scale = finalDurationMs.toDouble() / currentEnd.toDouble()
+                    parsedCaptions.map { seg ->
+                        seg.copy(
+                            startMs = (seg.startMs * scale).toLong(),
+                            endMs = (seg.endMs * scale).toLong()
+                        )
+                    }
+                } else parsedCaptions
+            } else {
+                buildTimedFallbackCaptions(
+                    hook = json.optString("hook", selected.first().title),
+                    body = rawBody,
+                    cta = json.optString("cta"),
+                    totalMs = finalDurationMs
+                )
+            }
+
+            val citationsBlock = buildString {
+                append("\n\nSources & Credits:\n")
+                selected.forEachIndexed { idx, a ->
+                    append("${idx + 1}. ${a.source}")
+                    if (a.author.isNotBlank()) append(" (${a.author})")
+                    append(" — ${a.title.take(80)}")
+                    if (a.link.startsWith("https://")) append("\n   ${a.link}")
+                    append("\n")
+                }
+            }
+            val descBase = json.optString("youtubeDescription", "Top ${selected.size} news headlines covered in detail.").trim()
+            val fullDescription = (descBase + citationsBlock).take(3900)
+
+            val defaultTitle = "Newsline: Top ${selected.size} Headlines — ${selected.first().title.take(38)}"
+            val finalTitle = json.optString("youtubeTitle", defaultTitle).trim().take(100)
+
+            Result.success(
+                GeneratedShortScript(
+                    title = json.optString("title", "Newsline Top ${selected.size} Bulletin").trim().take(120),
+                    hook = json.optString("hook").trim().take(750),
+                    scriptBody = rawBody.take(24_000),
+                    cta = json.optString("cta", "Which headline matters most to you? Comment below and subscribe for daily Newsline!").trim().take(550),
+                    youtubeTitle = finalTitle,
+                    youtubeDescription = fullDescription,
+                    hashtags = hashtags,
+                    thumbnailHook = json.optString("thumbnailHook", "NEWSLINE ${selected.size}").trim().take(40),
+                    suggestedPreset = BackgroundPreset.STUDIO,
+                    estimatedDurationMs = finalCaptions.lastOrNull()?.endMs ?: finalDurationMs,
+                    captions = finalCaptions,
+                    viewerQuestion = json.optString("viewerQuestion").trim().take(160).ifBlank {
+                        if (outputLanguage == NewsLanguage.ENGLISH) "Which story affects you the most today?"
+                        else "இன்றைய முக்கிய செய்திகளில் எது உங்களை அதிகம் கவர்ந்தது?"
+                    },
+                    viewerOptionA = json.optString("viewerOptionA").trim().take(24).ifBlank {
+                        if (outputLanguage == NewsLanguage.ENGLISH) "Story #1" else "செய்தி #1"
+                    },
+                    viewerOptionB = json.optString("viewerOptionB").trim().take(24).ifBlank {
+                        if (outputLanguage == NewsLanguage.ENGLISH) "Story #2" else "செய்தி #2"
+                    }
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Newsline generation timed out", e)
+            Result.failure(IllegalStateException("Newsline script generation timed out. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to generate Newsline bulletin", e)
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Newsline generation failed."))
         }
     }
 

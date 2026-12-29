@@ -44,7 +44,7 @@ service cloud.firestore {
         (!('sourcePublishedLabel' in data) || (data.sourcePublishedLabel is string && data.sourcePublishedLabel.size() <= 80)) &&
         (!('sourceImageUrl' in data) || (data.sourceImageUrl is string && data.sourceImageUrl.size() <= 600)) &&
         (!('sourceImageCredit' in data) || (data.sourceImageCredit is string && data.sourceImageCredit.size() <= 240)) &&
-        (!('videoFormatMode' in data) || (data.videoFormatMode in ['SHORT', 'FULL'])) &&
+        (!('videoFormatMode' in data) || (data.videoFormatMode in ['SHORT', 'NEWSLINE', 'FULL'])) &&
         isValidLanguage(data.language) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
         data.hook is string && data.hook.size() <= 800 &&

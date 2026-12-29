@@ -380,6 +380,10 @@ data class ShortProject(
         get() = listOf(hook, scriptBody, cta).filter { it.isNotBlank() }.joinToString("\n\n")
     val isFullVideo: Boolean
         get() = videoFormatMode == "FULL"
+    val isNewsline: Boolean
+        get() = videoFormatMode == "NEWSLINE"
+    val isWidescreenVideo: Boolean
+        get() = isFullVideo || isNewsline
     val wordCount: Int
         get() = fullNarrationScript.split(Regex("\\s+")).count { it.isNotBlank() }
     val estimatedMinutesLabel: String

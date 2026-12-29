@@ -41,6 +41,7 @@ enum class YouTubeHookStyle(
 
 enum class VideoFormatMode(val code: String, val label: String, val minSeconds: Int, val minWords: Int) {
     SHORT("SHORT", "Short (1m+)", 60, 140),
+    NEWSLINE("NEWSLINE", "Newsline (4-6m)", 240, 620),
     FULL("FULL", "Full Video (8m+)", 480, 1100)
 }
 
@@ -54,6 +55,9 @@ enum class ShortsLengthPreset(
     SHORT_90(90, "1.5 min", 4.0, VideoFormatMode.SHORT),
     SHORT_120(120, "2 min", 4.2, VideoFormatMode.SHORT),
     SHORT_180(180, "3 min", 4.5, VideoFormatMode.SHORT),
+    NEWSLINE_240(240, "4 min", 4.8, VideoFormatMode.NEWSLINE),
+    NEWSLINE_300(300, "5 min", 5.0, VideoFormatMode.NEWSLINE),
+    NEWSLINE_360(360, "6 min", 5.4, VideoFormatMode.NEWSLINE),
     FULL_480(480, "8 min", 6.0, VideoFormatMode.FULL),
     FULL_600(600, "10 min", 6.5, VideoFormatMode.FULL),
     FULL_720(720, "12 min", 7.0, VideoFormatMode.FULL),
@@ -234,56 +238,92 @@ object YouTubeTrendEngine {
             passed = titleOk
         )
 
-        // 2. #Shorts discovery tag
-        val hasShortsTag = short.youtubeTitle.contains("#shorts", ignoreCase = true) ||
-            short.hashtags.any { it.equals("#shorts", ignoreCase = true) }
-        items += RetentionCheckItem(
-            label = "#Shorts Algorithm Tag",
-            detail = if (hasShortsTag) "Indexed for the YouTube Shorts shelf." else "Add #Shorts to title or hashtags for shelf discovery.",
-            passed = hasShortsTag
-        )
+        // 2. Discovery tag (#Shorts for vertical shorts, Chapters for widescreen videos)
+        val isWide = short.isWidescreenVideo
+        if (isWide) {
+            val hasChapters = short.youtubeDescription.contains("00:00")
+            items += RetentionCheckItem(
+                label = "YouTube Video Chapters",
+                detail = if (hasChapters) "Timestamps ready for Google & YouTube search indexing." else "Add 00:00 chapters to description to boost watch time.",
+                passed = hasChapters
+            )
+        } else {
+            val hasShortsTag = short.youtubeTitle.contains("#shorts", ignoreCase = true) ||
+                short.hashtags.any { it.equals("#shorts", ignoreCase = true) }
+            items += RetentionCheckItem(
+                label = "#Shorts Algorithm Tag",
+                detail = if (hasShortsTag) "Indexed for the YouTube Shorts shelf." else "Add #Shorts to title or hashtags for shelf discovery.",
+                passed = hasShortsTag
+            )
+        }
 
         // 3. Zero-fluff 0–3s Hook
         val hookLower = short.hook.trim().lowercase()
         val hasSlowIntro = hookLower.startsWith("hello") || hookLower.startsWith("hi ") || hookLower.startsWith("welcome") || hookLower.startsWith("vanakkam")
         val hookWords = short.hook.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
-        val hookOk = hookWords in 4..20 && !hasSlowIntro
+        val hookOk = hookWords in 4..32 && !hasSlowIntro
         items += RetentionCheckItem(
-            label = "0–3s Pattern-Interrupt Hook",
-            detail = if (hookOk) "Fast opening ($hookWords words) with no slow greeting." else "Skip greetings & tighten hook to 4–20 punchy words.",
+            label = "0–5s Retention Hook",
+            detail = if (hookOk) "Strong newsroom opening ($hookWords words) with no slow greeting." else "Skip greetings & tighten hook to punchy headline tease.",
             passed = hookOk
         )
 
         // 4. Retention Pacing (caption beat speed)
         val totalSec = (short.audioDurationMs / 1000.0).coerceAtLeast(1.0)
         val avgBeatSec = if (short.captions.isNotEmpty()) totalSec / short.captions.size else totalSec
-        val pacingOk = avgBeatSec <= 4.2
+        val maxBeat = if (isWide) 6.5 else 4.5
+        val pacingOk = avgBeatSec <= maxBeat
         items += RetentionCheckItem(
             label = "Visual Beat Pacing (${String.format("%.1f", avgBeatSec)}s/beat)",
-            detail = if (pacingOk) "Fast caption changes keep viewers watching." else "Split long captions so screen updates every 2.5–4.0s.",
+            detail = if (pacingOk) "Dynamic visual changes keep viewers watching." else "Split long captions so screen updates every 3–6s.",
             passed = pacingOk
         )
 
-        // 5. Duration Target (Shorts >= 60s, Full Video >= 8 min)
-        val isFull = short.isFullVideo
-        val durOk = if (isFull) short.audioDurationMs >= 480_000L else short.audioDurationMs >= 60_000L
-        val targetDesc = if (isFull) "8+ min Full Video" else "1+ min Short"
+        // 5. Duration Target (Shorts >= 60s, Newsline 4-6m, Full Video >= 8m)
+        val durOk = when {
+            short.isFullVideo -> short.audioDurationMs >= 480_000L
+            short.isNewsline -> short.audioDurationMs >= 240_000L
+            else -> short.audioDurationMs >= 60_000L
+        }
+        val targetDesc = when {
+            short.isFullVideo -> "8+ min Full Video"
+            short.isNewsline -> "4–6 min Newsline"
+            else -> "1+ min Short"
+        }
         items += RetentionCheckItem(
             label = "Duration (${short.estimatedMinutesLabel} • Target: $targetDesc)",
-            detail = if (durOk) "Meets your minimum $targetDesc length target." else "Expand script or pick a longer preset to reach $targetDesc.",
+            detail = if (durOk) "Meets your $targetDesc length target." else "Expand script or pick a longer preset to reach $targetDesc.",
             passed = durOk
         )
 
-        // 6. Hashtag Density (3–8)
+        // 6. Hashtag Density (3–10)
         val tagCount = short.hashtags.size
-        val tagsOk = tagCount in 3..8
+        val tagsOk = tagCount in 3..10
         items += RetentionCheckItem(
             label = "Hashtag Density ($tagCount tags)",
-            detail = if (tagsOk) "Balanced niche + broad discovery tags." else "Use 3–8 targeted hashtags (avoid spam stuffing).",
+            detail = if (tagsOk) "Balanced niche + broad discovery tags." else "Use 3–10 targeted hashtags (avoid spam stuffing).",
             passed = tagsOk
         )
 
-        // 7. Karaoke + Safe Zones Ready
+        // 7. YPP Monetization & Advertiser-Friendly Check
+        val hasSourceAttribution = short.sourceName.isNotBlank() &&
+            (short.youtubeDescription.contains("source", ignoreCase = true) || short.editConfig.showSourceCredit)
+        val riskyTerms = listOf("gore", "bloodbath", "murder video", "click here free", "100% guarantee money", "hack password")
+        val combinedLower = "${short.youtubeTitle} ${short.hook}".lowercase()
+        val hasRiskyTone = riskyTerms.any { it in combinedLower }
+        val monetizationOk = hasSourceAttribution && !hasRiskyTone && short.wordCount >= 120
+        items += RetentionCheckItem(
+            label = "Monetization & Ad-Safe",
+            detail = when {
+                hasRiskyTone -> "Soften sensitive/clickbait phrasing for green-dollar ad eligibility."
+                !hasSourceAttribution -> "Enable source credit & citation for YPP reused-content safety."
+                short.wordCount < 120 -> "Add original analysis (120+ words) for stronger YPP compliance."
+                else -> "Original reporting + source attribution + ad-safe headline ready."
+            },
+            passed = monetizationOk
+        )
+
+        // 8. Karaoke + Progress Bar Ready
         val visualTrendOk = short.editConfig.karaokeCaptions && short.editConfig.showProgressBar
         items += RetentionCheckItem(
             label = "Kinetic Captions & Progress Bar",
@@ -313,7 +353,11 @@ object YouTubeTrendEngine {
         val clippedBase = if (baseTitle.length > maxBaseLen) {
             baseTitle.take(maxBaseLen).substringBeforeLast(" ").ifBlank { baseTitle.take(maxBaseLen) }
         } else baseTitle
-        val optimizedTitle = "$clippedBase #Shorts".trim()
+        val optimizedTitle = if (isWide) {
+            baseTitle.take(72).trim()
+        } else {
+            "$clippedBase #Shorts".trim()
+        }
 
         return RetentionScorecard(
             totalScore = totalScore,

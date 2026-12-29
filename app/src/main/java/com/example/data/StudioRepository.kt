@@ -247,7 +247,11 @@ class StudioRepository(
                 "sourcePublishedLabel" to short.sourcePublishedLabel.trim().take(80).takeIf { it.isNotBlank() },
                 "sourceImageUrl" to short.sourceImageUrl.trim().take(600).takeIf { it.startsWith("https://") },
                 "sourceImageCredit" to short.sourceImageCredit.trim().take(240).takeIf { it.isNotBlank() },
-                "videoFormatMode" to if (short.videoFormatMode == "FULL") "FULL" else "SHORT",
+                "videoFormatMode" to when (short.videoFormatMode) {
+                    "FULL" -> "FULL"
+                    "NEWSLINE" -> "NEWSLINE"
+                    else -> "SHORT"
+                },
                 "language" to short.languageEnum.name,
                 "category" to short.category.trim().take(60).ifBlank { "Breaking" },
                 "hook" to short.hook.trim().take(800),

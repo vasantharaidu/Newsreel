@@ -297,6 +297,15 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                                     sourceImageCredit = sourceImageCredit,
                                     onCreated = { selectedTab = 1 }
                                 )
+                            },
+                            onGenerateNewsline = { articles, outputLanguage, targetSeconds, hookStyle ->
+                                viewModel.generateNewslineBulletin(
+                                    articles = articles,
+                                    outputLanguage = outputLanguage,
+                                    targetSeconds = targetSeconds,
+                                    hookStyle = hookStyle,
+                                    onCreated = { selectedTab = 1 }
+                                )
                             }
                         )
 
