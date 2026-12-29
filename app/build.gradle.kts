@@ -48,11 +48,18 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
+      buildConfigField("String", "CI_APPCHECK_DEBUG_TOKEN", "\"\"")
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+      val ciAppCheckToken = System.getenv("FIREBASE_APPCHECK_DEBUG_TOKEN")
+        .orEmpty()
+        .trim()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+      buildConfigField("String", "CI_APPCHECK_DEBUG_TOKEN", "\"$ciAppCheckToken\"")
     }
   }
   compileOptions {
