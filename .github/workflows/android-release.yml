@@ -77,6 +77,13 @@ jobs:
             echo "::error::app/google-services.json is not valid Firebase config JSON."
             exit 1
           fi
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk -F'SHA1: ' '/SHA1:/{gsub(/[:[:space:]]/,"",$2); print tolower($2); exit}')
+          echo "Signing keystore SHA-1: ${ACTUAL_SHA1}"
+          if ! grep -qi "${ACTUAL_SHA1}" app/google-services.json; then
+            echo "::warning::Signing SHA-1 (${ACTUAL_SHA1}) is NOT registered in app/google-services.json. Google/Gmail Sign-In will fail on this APK unless DEBUG_KEYSTORE_BASE64 matches debug.keystore.base64 or this SHA-1 is added in Firebase Console."
+          else
+            echo "Signing SHA-1 matches app/google-services.json."
+          fi
 
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew || true
