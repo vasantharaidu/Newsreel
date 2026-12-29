@@ -314,7 +314,7 @@ class StudioViewModel(
     val isTestingCloneServer: StateFlow<Boolean> = _isTestingCloneServer.asStateFlow()
 
     fun getVoiceEngineStatus(): EngineAvailabilityStatus =
-        neuralVoiceEngine.checkAvailability(elevenLabsUserKey.value)
+        neuralVoiceEngine.checkAvailability()
 
     val isElevenLabsConfigured: Boolean
         get() = voiceService.isApiKeyConfigured(elevenLabsUserKey.value)
@@ -1654,8 +1654,7 @@ class StudioViewModel(
                     voice = assignment.assignedVoice,
                     languageMix = analysis.languageMix,
                     emotion = assignment.primaryEmotion,
-                    customSampleLine = sampleLine,
-                    userElevenLabsOverride = elevenLabsUserKey.value
+                    customSampleLine = sampleLine
                 ).onSuccess { clip ->
                     playAudioFile(clip.wavFile)
                     _toastMessage.value = "Preview: ${assignment.assignedVoice.displayName} (${clip.usedEngine.badge})"
@@ -1708,8 +1707,7 @@ class StudioViewModel(
                         languageMix = analysis.languageMix,
                         emotion = line.emotionCue,
                         speakingRate = (_dialoguePace.value * (assignment.speakingRate / 1.05f)).coerceIn(0.92f, 1.22f),
-                        outputFile = clipFile,
-                        userElevenLabsOverride = elevenLabsUserKey.value
+                        outputFile = clipFile
                     )
                     val synth = res.getOrElse { err ->
                         _toastMessage.value = "Voice synthesis failed on line ${idx + 1}: ${err.localizedMessage}"

@@ -325,7 +325,7 @@ fun VoiceStudioScreen(
             }
             StudioSectionHeader(
                 title = "AI Broadcast Voice & Mixer",
-                subtitle = "Sarvam AI / ElevenLabs / Gemini TTS • Auto-casting • Auto-ducking & synced SRT"
+                subtitle = "Gemini Expressive TTS • Free Device Voices • Auto-casting • Auto-ducking & synced SRT"
             )
             Spacer(Modifier.height(10.dp))
             AutoVoiceCastPanel(

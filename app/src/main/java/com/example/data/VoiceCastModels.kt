@@ -4,8 +4,6 @@ import java.util.Locale
 
 enum class VoiceProviderEngine(val displayName: String, val badge: String) {
     CUSTOM_CLONE_SERVER("My Cloned Voice Server", "CLONE"),
-    SARVAM_AI("Sarvam AI (bulbul:v2)", "SARVAM"),
-    ELEVENLABS("ElevenLabs Multilingual v2", "11LABS"),
     GEMINI_AUDIO("Gemini Expressive TTS", "GEMINI"),
     ON_DEVICE_NEURAL("On-Device Neural TTS", "DEVICE")
 }
@@ -39,8 +37,6 @@ data class NeuralVoiceOption(
     val bestFor: String,
     val supportsTamil: Boolean,
     val supportsTanglish: Boolean,
-    val sarvamSpeakerId: String,
-    val elevenLabsVoiceId: String,
     val geminiVoiceName: String,
     val devicePitch: Float,
     val deviceRate: Float,
@@ -113,7 +109,7 @@ data class StitchedAudioResult(
 
 /**
  * Curated bilingual Tamil / Tanglish / Indian-English voice pool mapped across
- * Sarvam AI (bulbul:v2), ElevenLabs (Multilingual v2), Gemini Expressive TTS,
+ * Gemini Expressive TTS (keyless), optional self-hosted voice clone server,
  * and on-device tuned fallback.
  */
 object NeuralVoiceCatalog {
@@ -138,8 +134,6 @@ object NeuralVoiceCatalog {
             bestFor = "Breaking news, IPL & fast Tamil Shorts",
             supportsTamil = true,
             supportsTanglish = true,
-            sarvamSpeakerId = "abhilash",
-            elevenLabsVoiceId = "ErXwobaYiN019PkySvjV", // Antoni
             geminiVoiceName = "Fenrir",
             devicePitch = 0.96f,
             deviceRate = 1.08f,
@@ -156,8 +150,6 @@ object NeuralVoiceCatalog {
             bestFor = "Breaking headlines, Tamil & English bulletins",
             supportsTamil = true,
             supportsTanglish = true,
-            sarvamSpeakerId = "anushka",
-            elevenLabsVoiceId = "EXAVITQu4vr4xnSDxMaL", // Sarah
             geminiVoiceName = "Kore",
             devicePitch = 1.07f,
             deviceRate = 1.05f,
@@ -174,8 +166,6 @@ object NeuralVoiceCatalog {
             bestFor = "Tea-shop master, elder host, mature storyteller",
             supportsTamil = true,
             supportsTanglish = true,
-            sarvamSpeakerId = "karun",
-            elevenLabsVoiceId = "VR6AewLTigWG4xSOukaG", // Arnold
             geminiVoiceName = "Charon",
             devicePitch = 0.85f,
             deviceRate = 0.98f,
@@ -192,8 +182,6 @@ object NeuralVoiceCatalog {
             bestFor = "Skit buyers, fast banter & tech Shorts",
             supportsTamil = true,
             supportsTanglish = true,
-            sarvamSpeakerId = "arya",
-            elevenLabsVoiceId = "TxGEqnHWrfWFTfGW9XjX", // Josh
             geminiVoiceName = "Puck",
             devicePitch = 1.04f,
             deviceRate = 1.12f,
@@ -210,8 +198,6 @@ object NeuralVoiceCatalog {
             bestFor = "Explainers, finance tips & lively buyer roles",
             supportsTamil = true,
             supportsTanglish = true,
-            sarvamSpeakerId = "manisha",
-            elevenLabsVoiceId = "21m00Tcm4TlvDq8ikWAM", // Rachel
             geminiVoiceName = "Aoede",
             devicePitch = 1.12f,
             deviceRate = 1.03f,
@@ -228,8 +214,6 @@ object NeuralVoiceCatalog {
             bestFor = "Human-interest stories, calm documentaries & polite roles",
             supportsTamil = true,
             supportsTanglish = true,
-            sarvamSpeakerId = "vidya",
-            elevenLabsVoiceId = "MF3mGyEYCl7XYWbV9V6O", // Elli
             geminiVoiceName = "Zephyr",
             devicePitch = 1.01f,
             deviceRate = 0.94f,
@@ -246,8 +230,6 @@ object NeuralVoiceCatalog {
             bestFor = "Deep storytelling, documentary & market analysis",
             supportsTamil = true,
             supportsTanglish = true,
-            sarvamSpeakerId = "hitesh",
-            elevenLabsVoiceId = "pNInz6obpgDQGcFmaJgB", // Adam
             geminiVoiceName = "Orus",
             devicePitch = 0.88f,
             deviceRate = 0.96f,

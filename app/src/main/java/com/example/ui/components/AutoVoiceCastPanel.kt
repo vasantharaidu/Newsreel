@@ -122,8 +122,6 @@ fun AutoVoiceCastPanel(
 
     val activeEngineColor = when (engineStatus.activeEngine) {
         VoiceProviderEngine.CUSTOM_CLONE_SERVER -> VoiceCyan
-        VoiceProviderEngine.SARVAM_AI -> StudioGreen
-        VoiceProviderEngine.ELEVENLABS -> VoiceCyan
         VoiceProviderEngine.GEMINI_AUDIO -> CaptionAmber
         VoiceProviderEngine.ON_DEVICE_NEURAL -> MaterialTheme.colorScheme.secondary
     }
@@ -183,21 +181,19 @@ fun AutoVoiceCastPanel(
                 }
             }
 
-            // Zero-key ready status pill (Sarvam/ElevenLabs are purely optional upgrades)
-            if (!engineStatus.sarvamConfigured && !engineStatus.elevenLabsConfigured) {
-                Surface(
-                    color = StudioGreen.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, StudioGreen.copy(alpha = 0.30f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "No API keys needed — works free with built-in Gemini Expressive TTS & On-Device Tamil/English voices.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioGreen,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
+            // 100% keyless status badge
+            Surface(
+                color = StudioGreen.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, StudioGreen.copy(alpha = 0.30f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "100% keyless — works free with built-in Gemini Expressive TTS & On-Device Tamil/English voices.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioGreen,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
             }
 
             // Auto-Select / Auto-Cast toggle row

@@ -300,8 +300,7 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val pendingApprovalCount = remember(accessRequests) {
         accessRequests.count { it.statusEnum == AccessStatus.PENDING }
     }
-    val elevenLabsKey by viewModel.elevenLabsUserKey.collectAsStateWithLifecycle()
-    val voiceEngineStatus = remember(elevenLabsKey, cloneServerConfig, voiceSignature) { viewModel.getVoiceEngineStatus() }
+    val voiceEngineStatus = remember(cloneServerConfig, voiceSignature) { viewModel.getVoiceEngineStatus() }
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMessage) {
