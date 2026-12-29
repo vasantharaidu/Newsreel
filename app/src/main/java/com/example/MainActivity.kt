@@ -204,6 +204,11 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val masterRenderStatus by viewModel.masterRenderStatus.collectAsStateWithLifecycle()
     val lastStitchedResult by viewModel.lastStitchedResult.collectAsStateWithLifecycle()
     val lastBroadcastMixResult by viewModel.lastBroadcastMixResult.collectAsStateWithLifecycle()
+    val voiceSignature by viewModel.voiceSignature.collectAsStateWithLifecycle()
+    val useMatchedVoiceSignature by viewModel.useMatchedVoiceSignature.collectAsStateWithLifecycle()
+    val isRecordingMatcherSample by viewModel.isRecordingMatcherSample.collectAsStateWithLifecycle()
+    val isAnalyzingSample by viewModel.isAnalyzingSample.collectAsStateWithLifecycle()
+    val isPolishingMicAudio by viewModel.isPolishingMicAudio.collectAsStateWithLifecycle()
     val elevenLabsKey by viewModel.elevenLabsUserKey.collectAsStateWithLifecycle()
     val voiceEngineStatus = remember(elevenLabsKey) { viewModel.getVoiceEngineStatus() }
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
@@ -376,6 +381,17 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                             onTurnPauseMsChange = viewModel::setTurnPauseMs,
                             onMixConfigChange = viewModel::updateBroadcastMixConfig,
                             onRenderMasterBroadcast = viewModel::renderSmartBroadcastVoiceover,
+                            voiceSignature = voiceSignature,
+                            useMatchedVoiceSignature = useMatchedVoiceSignature,
+                            isRecordingMatcherSample = isRecordingMatcherSample,
+                            isAnalyzingSample = isAnalyzingSample,
+                            isPolishingMicAudio = isPolishingMicAudio,
+                            onToggleUseMatchedSignature = viewModel::toggleUseMatchedVoiceSignature,
+                            onStartMatcherRecord = viewModel::startMatcherSampleRecording,
+                            onStopMatcherRecord = viewModel::stopAndAnalyzeMatcherSample,
+                            onImportMatcherSample = viewModel::importAndAnalyzeVoiceSampleUri,
+                            onClearVoiceSignature = viewModel::clearVoiceSignature,
+                            onPolishMicAudio = viewModel::polishActiveVoiceoverWithBroadcastMix,
                             onGenerateFreeVoiceover = viewModel::generateFreeOnDeviceVoiceover,
                             onImportVoiceoverAudio = viewModel::importVoiceoverAudioFromUri,
                             onStartShortRecording = viewModel::startVoiceRecording,

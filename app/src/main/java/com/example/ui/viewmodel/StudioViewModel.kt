@@ -25,6 +25,7 @@ import com.example.data.ElevenLabsVoiceItem
 import com.example.data.ElevenLabsVoiceService
 import com.example.data.EngineAvailabilityStatus
 import com.example.data.ExportRecord
+import com.example.data.MatchedVoiceSignature
 import com.example.data.MusicTrack
 import com.example.data.NeuralVoiceCatalog
 import com.example.data.NeuralVoiceEngine
@@ -40,10 +41,12 @@ import com.example.data.ShortsAiService
 import com.example.data.SkitAudioStitcher
 import com.example.data.StitchedAudioResult
 import com.example.data.StudioRepository
+import com.example.data.SyncedLineTiming
 import com.example.data.UiState
 import com.example.data.VideoEditConfig
 import com.example.data.VoiceProfile
 import com.example.data.VoiceProvider
+import com.example.data.VoiceSampleMatcher
 import com.example.data.VoiceStatus
 import com.example.data.NewsTemplate
 import com.example.data.RetentionScorecard
@@ -94,6 +97,7 @@ class StudioViewModel(
 
     private val audioHelper = AudioRecorderHelper(appContext)
     private val neuralVoiceEngine = NeuralVoiceEngine(appContext, audioHelper)
+    private val voiceSampleMatcher = VoiceSampleMatcher(appContext)
     private var ampJob: Job? = null
     private var musicPreviewJob: Job? = null
 
@@ -275,6 +279,22 @@ class StudioViewModel(
 
     private val _lastBroadcastMixResult = MutableStateFlow<BroadcastMixResult?>(null)
     val lastBroadcastMixResult: StateFlow<BroadcastMixResult?> = _lastBroadcastMixResult.asStateFlow()
+
+    // --- Free My Voice Sample Matcher State ---
+    private val _voiceSignature = MutableStateFlow(voiceSampleMatcher.loadSavedSignature())
+    val voiceSignature: StateFlow<MatchedVoiceSignature?> = _voiceSignature.asStateFlow()
+
+    private val _useMatchedVoiceSignature = MutableStateFlow(voiceSampleMatcher.loadSavedSignature() != null)
+    val useMatchedVoiceSignature: StateFlow<Boolean> = _useMatchedVoiceSignature.asStateFlow()
+
+    private val _isRecordingMatcherSample = MutableStateFlow(false)
+    val isRecordingMatcherSample: StateFlow<Boolean> = _isRecordingMatcherSample.asStateFlow()
+
+    private val _isAnalyzingSample = MutableStateFlow(false)
+    val isAnalyzingSample: StateFlow<Boolean> = _isAnalyzingSample.asStateFlow()
+
+    private val _isPolishingMicAudio = MutableStateFlow(false)
+    val isPolishingMicAudio: StateFlow<Boolean> = _isPolishingMicAudio.asStateFlow()
 
     fun getVoiceEngineStatus(): EngineAvailabilityStatus =
         neuralVoiceEngine.checkAvailability(elevenLabsUserKey.value)
@@ -1713,6 +1733,165 @@ class StudioViewModel(
                 runCatching { tempDir.deleteRecursively() }
                 _isRenderingMasterBroadcast.value = false
                 _masterRenderStatus.value = ""
+            }
+        }
+    }
+
+    fun toggleUseMatchedVoiceSignature(enabled: Boolean) {
+        _useMatchedVoiceSignature.value = enabled
+        if (enabled) {
+            val sig = _voiceSignature.value
+            if (sig != null) {
+                val matched = NeuralVoiceCatalog.voices.firstOrNull { it.id == sig.matchedVoiceId }
+                if (matched != null) {
+                    _voiceOverridesBySpeaker.value = mapOf("narrator" to matched)
+                    _dialoguePace.value = sig.tunedPaceFactor.coerceIn(0.94f, 1.18f)
+                }
+                _toastMessage.value = "Applied your voice match: ${sig.matchedVoiceName}"
+            }
+        } else {
+            _voiceOverridesBySpeaker.value = _voiceOverridesBySpeaker.value - "narrator"
+        }
+    }
+
+    fun startMatcherSampleRecording() {
+        val fileName = "user_voice_sig_${System.currentTimeMillis()}.m4a"
+        audioHelper.startRecording(fileName).onSuccess {
+            _isRecordingMatcherSample.value = true
+            ampJob?.cancel()
+            ampJob = viewModelScope.launch {
+                audioHelper.pollAmplitudeFlow().collect {}
+            }
+        }.onFailure { err ->
+            _toastMessage.value = "Mic error: ${err.localizedMessage}"
+        }
+    }
+
+    fun stopAndAnalyzeMatcherSample() {
+        ampJob?.cancel()
+        _isRecordingMatcherSample.value = false
+        val (file, _) = audioHelper.stopRecording()
+        if (file == null) {
+            _toastMessage.value = "Recording was too short. Try speaking for 5–15 seconds."
+            return
+        }
+        analyzeVoiceSampleFile(file)
+    }
+
+    fun importAndAnalyzeVoiceSampleUri(uri: Uri) {
+        viewModelScope.launch {
+            val fileName = "imported_sig_${System.currentTimeMillis()}.m4a"
+            audioHelper.copyPickedAudioToInternal(uri, fileName).onSuccess { (file, _) ->
+                analyzeVoiceSampleFile(file)
+            }.onFailure { err ->
+                _toastMessage.value = "Sample import failed: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    private fun analyzeVoiceSampleFile(file: File) {
+        if (_isAnalyzingSample.value) return
+        viewModelScope.launch {
+            _isAnalyzingSample.value = true
+            try {
+                voiceSampleMatcher.analyzeSample(file).onSuccess { sig ->
+                    _voiceSignature.value = sig
+                    _useMatchedVoiceSignature.value = true
+                    val matched = NeuralVoiceCatalog.voices.firstOrNull { it.id == sig.matchedVoiceId }
+                    if (matched != null) {
+                        _voiceOverridesBySpeaker.value = mapOf("narrator" to matched)
+                        _dialoguePace.value = sig.tunedPaceFactor.coerceIn(0.94f, 1.18f)
+                    }
+                    _toastMessage.value = "Voice matched! ${sig.toneLabel} → ${sig.matchedVoiceName}"
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Could not analyze voice sample."
+                }
+            } finally {
+                _isAnalyzingSample.value = false
+            }
+        }
+    }
+
+    fun clearVoiceSignature() {
+        voiceSampleMatcher.clearSignature()
+        _voiceSignature.value = null
+        _useMatchedVoiceSignature.value = false
+        _voiceOverridesBySpeaker.value = _voiceOverridesBySpeaker.value - "narrator"
+        _toastMessage.value = "Saved voice sample cleared"
+    }
+
+    fun polishActiveVoiceoverWithBroadcastMix(short: ShortProject) {
+        val sourceFile = resolveShortAudioFile(short)
+        if (sourceFile == null || !sourceFile.exists()) {
+            _toastMessage.value = "Record or generate a voiceover first to apply Broadcast Mix."
+            return
+        }
+        if (_isPolishingMicAudio.value) return
+        viewModelScope.launch {
+            _isPolishingMicAudio.value = true
+            try {
+                val audioDir = File(appContext.filesDir, "audio").apply { mkdirs() }
+                val cleanWav = File(audioDir, "mic_clean_${short.id}_${System.currentTimeMillis()}.wav")
+                val decoded = voiceSampleMatcher.convertAnyAudioToBroadcastWav(sourceFile, cleanWav)
+                    .getOrElse { err ->
+                        _toastMessage.value = "Decode failed: ${err.localizedMessage}"
+                        return@launch
+                    }
+                val (wavFile, durMs) = decoded
+                val timings = if (short.captions.isNotEmpty()) {
+                    short.captions.mapIndexed { idx, seg ->
+                        SyncedLineTiming(
+                            lineIndex = idx,
+                            speaker = seg.speaker.ifBlank { "My Voice" },
+                            speakerColorHex = if (seg.speakerColorHex != 0L) seg.speakerColorHex else NeuralVoiceCatalog.SPEAKER_PALETTE_HEX[0],
+                            voiceName = "My Voice",
+                            text = seg.text,
+                            emotionLabel = "Natural Mic",
+                            startMs = seg.startMs.coerceIn(0L, durMs),
+                            endMs = seg.endMs.coerceIn(seg.startMs + 200L, durMs.coerceAtLeast(seg.startMs + 200L))
+                        )
+                    }
+                } else {
+                    listOf(
+                        SyncedLineTiming(
+                            lineIndex = 0,
+                            speaker = "My Voice",
+                            speakerColorHex = NeuralVoiceCatalog.SPEAKER_PALETTE_HEX[0],
+                            voiceName = "My Voice",
+                            text = short.hook.ifBlank { short.title },
+                            emotionLabel = "Natural Mic",
+                            startMs = 0L,
+                            endMs = durMs
+                        )
+                    )
+                }
+
+                val outMixed = File(audioDir, "mic_broadcast_${short.id}_${System.currentTimeMillis()}.wav")
+                val mixResult = BroadcastAudioMixer.mixBroadcastMaster(
+                    voiceWavFile = wavFile,
+                    lineTimings = timings,
+                    category = short.category,
+                    config = _broadcastMixConfig.value,
+                    outputWavFile = outMixed
+                )
+                runCatching { cleanWav.delete() }
+                mixResult.onSuccess { mixed ->
+                    _lastBroadcastMixResult.value = mixed
+                    repository.updateShort(
+                        short.id,
+                        mapOf(
+                            "localVoiceoverReady" to true,
+                            "audioFileName" to mixed.mixedWavFile.name,
+                            "audioDurationMs" to mixed.durationMs.coerceIn(1000L, 1_200_000L),
+                            "status" to ShortStatus.VOICE_READY.name
+                        )
+                    )
+                    _toastMessage.value = "Polished your voiceover (${mixed.durationMs / 1000}s) with ducked BGM, ${mixed.sfxCueCount} SFX & -14 LUFS!"
+                }.onFailure { err ->
+                    _toastMessage.value = "Broadcast polish failed: ${err.localizedMessage}"
+                }
+            } finally {
+                _isPolishingMicAudio.value = false
             }
         }
     }

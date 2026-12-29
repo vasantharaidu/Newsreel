@@ -65,11 +65,13 @@ import com.example.data.BroadcastMixResult
 import com.example.data.CharacterCastAssignment
 import com.example.data.ComedySkitPack
 import com.example.data.EngineAvailabilityStatus
+import com.example.data.MatchedVoiceSignature
 import com.example.data.NeuralVoiceOption
 import com.example.data.ShortProject
 import com.example.data.StitchedAudioResult
 import com.example.ui.components.AutoVoiceCastPanel
 import com.example.ui.components.LiveSignalBadge
+import com.example.ui.components.MyVoiceMatcherCard
 import com.example.ui.components.StudioAsyncBanner
 import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioSectionHeader
@@ -127,6 +129,17 @@ fun VoiceStudioScreen(
     onTurnPauseMsChange: (Int) -> Unit,
     onMixConfigChange: (BroadcastMixConfig) -> Unit,
     onRenderMasterBroadcast: (ShortProject) -> Unit,
+    voiceSignature: MatchedVoiceSignature?,
+    useMatchedVoiceSignature: Boolean,
+    isRecordingMatcherSample: Boolean,
+    isAnalyzingSample: Boolean,
+    isPolishingMicAudio: Boolean,
+    onToggleUseMatchedSignature: (Boolean) -> Unit,
+    onStartMatcherRecord: () -> Unit,
+    onStopMatcherRecord: () -> Unit,
+    onImportMatcherSample: (Uri) -> Unit,
+    onClearVoiceSignature: () -> Unit,
+    onPolishMicAudio: (ShortProject) -> Unit,
     onGenerateFreeVoiceover: (ShortProject, Float, Float) -> Unit,
     onImportVoiceoverAudio: (String, Uri) -> Unit,
     onStartShortRecording: (String) -> Unit,
@@ -145,6 +158,12 @@ fun VoiceStudioScreen(
         if (uri != null && activeShort != null) {
             onImportVoiceoverAudio(activeShort.id, uri)
         }
+    }
+
+    val samplePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportMatcherSample(uri)
     }
 
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -331,6 +350,28 @@ fun VoiceStudioScreen(
                 onTurnPauseMsChange = onTurnPauseMsChange,
                 onMixConfigChange = onMixConfigChange,
                 onRenderMasterBroadcast = { onRenderMasterBroadcast(activeShort) },
+                onNotify = onNotify
+            )
+        }
+
+        // 0.5 FREE MY VOICE SAMPLE MATCHER & MIC BROADCAST POLISH
+        item {
+            MyVoiceMatcherCard(
+                signature = voiceSignature,
+                useMatchedSignature = useMatchedVoiceSignature,
+                isRecordingSample = isRecordingMatcherSample,
+                isAnalyzingSample = isAnalyzingSample,
+                isPolishingMicAudio = isPolishingMicAudio,
+                hasReadyMicAudio = activeShort.localVoiceoverReady,
+                amplitude = amplitude,
+                onToggleUseSignature = onToggleUseMatchedSignature,
+                onStartRecordSample = {
+                    runWithMicPermission { onStartMatcherRecord() }
+                },
+                onStopRecordSample = onStopMatcherRecord,
+                onPickSampleFile = { samplePicker.launch(arrayOf("audio/*")) },
+                onClearSignature = onClearVoiceSignature,
+                onPolishRecordedVoiceover = { onPolishMicAudio(activeShort) },
                 onNotify = onNotify
             )
         }
