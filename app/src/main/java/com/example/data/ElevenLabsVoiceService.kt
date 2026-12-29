@@ -3,7 +3,6 @@ package com.example.data
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.util.Log
-import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,9 +37,7 @@ class ElevenLabsVoiceService(
 ) {
     private fun resolveApiKey(userOverrideKey: String): String {
         val override = userOverrideKey.trim()
-        if (override.isNotBlank() && override != PLACEHOLDER_KEY) return override
-        val builtIn = BuildConfig.ELEVENLABS_API_KEY.trim()
-        return if (builtIn.isNotBlank() && builtIn != PLACEHOLDER_KEY) builtIn else ""
+        return if (override.isNotBlank() && override != PLACEHOLDER_KEY) override else ""
     }
 
     fun isApiKeyConfigured(userOverrideKey: String = ""): Boolean =
