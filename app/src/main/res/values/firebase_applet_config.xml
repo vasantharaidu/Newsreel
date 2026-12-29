@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-newsreel-315ee54b-b03c-4b52-8540-884de6916784</string>
+    <string name="recaptcha_site_key" translatable="false">6LeLV1MuAAAAAKY8GbzW8KQNZMyokhV8s3Dt-LPo</string>
+</resources>

@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "ShortProject": {
+      "title": "ShortProject",
+      "description": "A Tamil, English, or bilingual news YouTube Shorts project with AI script, timed captions, voiceover reference, and metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Short project display title." },
+        "sourceHeadline": { "type": "string", "description": "Original news headline." },
+        "sourceUrl": { "type": "string", "description": "Optional source article URL." },
+        "language": { "type": "string", "enum": ["TAMIL", "ENGLISH", "BILINGUAL"] },
+        "category": { "type": "string", "description": "News category such as Breaking, Tech, Politics, Cinema, or Sports." },
+        "hook": { "type": "string", "description": "Opening 3-second attention hook." },
+        "scriptBody": { "type": "string", "description": "Main narration script body." },
+        "cta": { "type": "string", "description": "Closing call-to-action line." },
+        "youtubeTitle": { "type": "string", "description": "SEO-optimized YouTube Shorts title." },
+        "youtubeDescription": { "type": "string", "description": "YouTube video description." },
+        "hashtags": { "type": "array", "description": "Up to 15 YouTube hashtags." },
+        "backgroundPreset": { "type": "string", "enum": ["BREAKING", "TECH", "STUDIO"] },
+        "captions": { "type": "array", "description": "Native list of timed caption segment maps (startMs, endMs, text, accentWord)." },
+        "editConfig": { "type": "object", "description": "Optional video editing configuration map (layout, animation, motion, music track, mixer, overlays)." },
+        "voiceProfileId": { "type": "string", "description": "Optional linked voice profile document ID." },
+        "localVoiceoverReady": { "type": "boolean", "description": "Whether a local voiceover audio file is ready for muxing." },
+        "audioFileName": { "type": "string", "description": "Optional app-internal voiceover file name." },
+        "audioDurationMs": { "type": "integer", "description": "Duration of the voiceover or target short in milliseconds." },
+        "thumbnailHook": { "type": "string", "description": "Optional short text overlay for the thumbnail." },
+        "status": { "type": "string", "enum": ["DRAFT", "SCRIPT_READY", "VOICE_READY", "EXPORTED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "sourceHeadline", "language", "category", "hook", "scriptBody", "cta", "youtubeTitle", "youtubeDescription", "hashtags", "backgroundPreset", "captions", "localVoiceoverReady", "audioDurationMs", "status", "createdAt", "updatedAt"]
+    },
+    "VoiceProfile": {
+      "title": "VoiceProfile",
+      "description": "Personal microphone or ElevenLabs AI-cloned voice profile for generating news voiceovers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Human-friendly name for this voice." },
+        "provider": { "type": "string", "enum": ["ELEVENLABS", "PERSONAL_MIC"] },
+        "preferredLanguage": { "type": "string", "enum": ["TAMIL", "ENGLISH", "BILINGUAL"] },
+        "elevenLabsVoiceId": { "type": "string", "description": "Optional ElevenLabs cloned voice_id returned by /v1/voices/add." },
+        "sampleFileName": { "type": "string", "description": "Optional local sample audio file name." },
+        "sampleLocalUri": { "type": "string", "description": "Optional device URI or internal file path reference." },
+        "errorNote": { "type": "string", "description": "Optional diagnostic message when cloning fails." },
+        "stability": { "type": "number", "description": "TTS voice stability setting (0.0 to 1.0)." },
+        "similarityBoost": { "type": "number", "description": "TTS voice similarity boost (0.0 to 1.0)." },
+        "sampleDurationMs": { "type": "integer", "description": "Duration of the reference audio sample in milliseconds." },
+        "status": { "type": "string", "enum": ["PENDING", "READY", "FAILED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "provider", "preferredLanguage", "stability", "similarityBoost", "sampleDurationMs", "status", "createdAt", "updatedAt"]
+    },
+    "ExportRecord": {
+      "title": "ExportRecord",
+      "description": "Metadata record for a rendered YouTube video format exported to device storage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "shortId": { "type": "string", "description": "Parent ShortProject document ID." },
+        "formatKey": { "type": "string", "enum": ["SHORTS_9_16", "LANDSCAPE_16_9", "SQUARE_1_1", "PORTRAIT_4_5"] },
+        "width": { "type": "integer", "description": "Exported video width in pixels." },
+        "height": { "type": "integer", "description": "Exported video height in pixels." },
+        "durationMs": { "type": "integer", "description": "Rendered video duration in milliseconds." },
+        "fileName": { "type": "string", "description": "Exported MP4 file name." },
+        "srtFileName": { "type": "string", "description": "Optional companion SRT caption file name." },
+        "vttFileName": { "type": "string", "description": "Optional companion VTT caption file name." },
+        "mediaStoreUri": { "type": "string", "description": "Optional MediaStore content URI string." },
+        "fileSizeBytes": { "type": "integer", "description": "Optional exported file size in bytes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "shortId", "formatKey", "width", "height", "durationMs", "fileName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/shorts/{shortId}": {
+      "schema": { "$ref": "#/entities/ShortProject" },
+      "description": "User-owned YouTube Shorts news projects."
+    },
+    "/users/{userId}/voice_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/VoiceProfile" },
+      "description": "User-owned personal and cloned AI voice profiles."
+    },
+    "/users/{userId}/exports/{exportId}": {
+      "schema": { "$ref": "#/entities/ExportRecord" },
+      "description": "User-owned rendered YouTube format export logs."
+    }
+  }
+}

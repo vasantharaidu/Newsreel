@@ -1,0 +1,198 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidLanguage(lang) {
+      return lang in ['TAMIL', 'ENGLISH', 'BILINGUAL'];
+    }
+
+    function isValidShortProject(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.sourceHeadline is string && data.sourceHeadline.size() >= 1 && data.sourceHeadline.size() <= 300 &&
+        (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 500)) &&
+        isValidLanguage(data.language) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.hook is string && data.hook.size() <= 500 &&
+        data.scriptBody is string && data.scriptBody.size() >= 1 && data.scriptBody.size() <= 4000 &&
+        data.cta is string && data.cta.size() <= 400 &&
+        data.youtubeTitle is string && data.youtubeTitle.size() >= 1 && data.youtubeTitle.size() <= 120 &&
+        data.youtubeDescription is string && data.youtubeDescription.size() <= 2000 &&
+        data.hashtags is list && data.hashtags.size() <= 15 && (data.hashtags.size() == 0 || data.hashtags[0] is string) &&
+        data.backgroundPreset in ['BREAKING', 'TECH', 'STUDIO', 'SPORTS', 'CINEMA', 'BUSINESS'] &&
+        data.captions is list && data.captions.size() <= 40 && (data.captions.size() == 0 || data.captions[0] is map) &&
+        (!('editConfig' in data) || (data.editConfig is map && data.editConfig.size() <= 40)) &&
+        (!('voiceProfileId' in data) || (data.voiceProfileId is string && data.voiceProfileId.size() <= 128)) &&
+        data.localVoiceoverReady is bool &&
+        (!('audioFileName' in data) || (data.audioFileName is string && data.audioFileName.size() <= 200)) &&
+        data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 300000 &&
+        (!('thumbnailHook' in data) || (data.thumbnailHook is string && data.thumbnailHook.size() <= 120)) &&
+        data.status in ['DRAFT', 'SCRIPT_READY', 'VOICE_READY', 'EXPORTED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVoiceProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.provider in ['ELEVENLABS', 'PERSONAL_MIC'] &&
+        isValidLanguage(data.preferredLanguage) &&
+        (!('elevenLabsVoiceId' in data) || (data.elevenLabsVoiceId is string && data.elevenLabsVoiceId.size() <= 128)) &&
+        (!('sampleFileName' in data) || (data.sampleFileName is string && data.sampleFileName.size() <= 200)) &&
+        (!('sampleLocalUri' in data) || (data.sampleLocalUri is string && data.sampleLocalUri.size() <= 500)) &&
+        (!('errorNote' in data) || (data.errorNote is string && data.errorNote.size() <= 300)) &&
+        data.stability is number && data.stability >= 0 && data.stability <= 1 &&
+        data.similarityBoost is number && data.similarityBoost >= 0 && data.similarityBoost <= 1 &&
+        data.sampleDurationMs is int && data.sampleDurationMs >= 0 && data.sampleDurationMs <= 300000 &&
+        data.status in ['PENDING', 'READY', 'FAILED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExportRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidId(data.shortId) &&
+        data.formatKey in ['SHORTS_9_16', 'LANDSCAPE_16_9', 'SQUARE_1_1', 'PORTRAIT_4_5'] &&
+        data.width is int && data.width >= 240 && data.width <= 3840 &&
+        data.height is int && data.height >= 240 && data.height <= 3840 &&
+        data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 300000 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+        (!('srtFileName' in data) || (data.srtFileName is string && data.srtFileName.size() <= 200)) &&
+        (!('vttFileName' in data) || (data.vttFileName is string && data.vttFileName.size() <= 200)) &&
+        (!('mediaStoreUri' in data) || (data.mediaStoreUri is string && data.mediaStoreUri.size() <= 500)) &&
+        (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 500000000)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId}/shorts/{shortId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(shortId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(shortId) &&
+        incoming().keys().hasAll([
+          'userId', 'title', 'sourceHeadline', 'language', 'category',
+          'hook', 'scriptBody', 'cta', 'youtubeTitle', 'youtubeDescription',
+          'hashtags', 'backgroundPreset', 'captions', 'localVoiceoverReady',
+          'audioDurationMs', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'title', 'sourceHeadline', 'sourceUrl', 'language', 'category',
+          'hook', 'scriptBody', 'cta', 'youtubeTitle', 'youtubeDescription',
+          'hashtags', 'backgroundPreset', 'captions', 'editConfig', 'voiceProfileId',
+          'localVoiceoverReady', 'audioFileName', 'audioDurationMs',
+          'thumbnailHook', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortProject(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(shortId) &&
+        isValidShortProject(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'sourceHeadline', 'sourceUrl', 'language', 'category',
+          'hook', 'scriptBody', 'cta', 'youtubeTitle', 'youtubeDescription',
+          'hashtags', 'backgroundPreset', 'captions', 'editConfig', 'voiceProfileId',
+          'localVoiceoverReady', 'audioFileName', 'audioDurationMs',
+          'thumbnailHook', 'status', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(shortId);
+    }
+
+    match /users/{userId}/voice_profiles/{profileId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(profileId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(profileId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'provider', 'preferredLanguage',
+          'stability', 'similarityBoost', 'sampleDurationMs',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'provider', 'preferredLanguage',
+          'elevenLabsVoiceId', 'sampleFileName', 'sampleLocalUri', 'errorNote',
+          'stability', 'similarityBoost', 'sampleDurationMs',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidVoiceProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(profileId) &&
+        isValidVoiceProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'preferredLanguage', 'elevenLabsVoiceId',
+          'sampleFileName', 'sampleLocalUri', 'errorNote',
+          'stability', 'similarityBoost', 'sampleDurationMs',
+          'status', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(profileId);
+    }
+
+    match /users/{userId}/exports/{exportId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(exportId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(exportId) &&
+        incoming().keys().hasAll([
+          'userId', 'shortId', 'formatKey', 'width', 'height',
+          'durationMs', 'fileName', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'shortId', 'formatKey', 'width', 'height',
+          'durationMs', 'fileName', 'srtFileName', 'vttFileName',
+          'mediaStoreUri', 'fileSizeBytes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidExportRecord(incoming(), userId) &&
+        exists(/databases/$(database)/documents/users/$(userId)/shorts/$(incoming().shortId));
+
+      allow update: if isOwner(userId) &&
+        isValidId(exportId) &&
+        isValidExportRecord(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().shortId == existing().shortId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'srtFileName', 'vttFileName', 'mediaStoreUri', 'fileSizeBytes', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(exportId);
+    }
+  }
+}

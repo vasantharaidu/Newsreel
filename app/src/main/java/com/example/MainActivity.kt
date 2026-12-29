@@ -2,38 +2,365 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Newspaper
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Newspaper
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import com.example.ui.theme.MyApplicationTheme
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.StudioRepository
+import com.example.data.UiState
+import com.example.data.authStateFlow
+import com.example.data.configureAppCheck
+import com.example.data.signOutUser
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ExportHubScreen
+import com.example.ui.screens.NewsDeskScreen
+import com.example.ui.screens.ShortEditorScreen
+import com.example.ui.screens.VoiceStudioScreen
+import com.example.ui.theme.NewsReelStudioTheme
+import com.example.ui.viewmodel.StudioViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+private data class StudioTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val STUDIO_TABS = listOf(
+    StudioTab("Desk", Icons.Filled.Newspaper, Icons.Outlined.Newspaper, "nav_tab_desk"),
+    StudioTab("Editor", Icons.Filled.Edit, Icons.Outlined.Edit, "nav_tab_editor"),
+    StudioTab("Voice", Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq, "nav_tab_voice"),
+    StudioTab("Publish", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_tab_publish")
+)
 
 class MainActivity : ComponentActivity() {
-  override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
-    setContent {
-      MyApplicationTheme {
-        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-          Greeting(name = "Android", modifier = Modifier.padding(innerPadding))
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+
+        setContent {
+            NewsReelStudioTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    NewsReelAppRoot()
+                }
+            }
         }
-      }
     }
-  }
 }
 
 @Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-  Text(text = "Hello $name!", modifier = modifier)
+private fun NewsReelAppRoot() {
+    val auth = remember { Firebase.auth }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+    } else {
+        key(user.uid) {
+            val viewModel: StudioViewModel = viewModel(
+                key = user.uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY]) {
+                            "APPLICATION_KEY missing from CreationExtras"
+                        }
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        StudioViewModel(
+                            appContext = app,
+                            repository = StudioRepository(db = db, context = app),
+                            currentUserId = user.uid
+                        )
+                    }
+                }
+            )
+            StudioMainShell(viewModel = viewModel)
+        }
+    }
 }
 
-@Preview(showBackground = true)
 @Composable
-fun GreetingPreview() {
-  MyApplicationTheme { Greeting("Android") }
+private fun StudioMainShell(viewModel: StudioViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+    // Return to News Desk on back press from secondary tabs
+    BackHandler(enabled = selectedTab != 0) {
+        selectedTab = 0
+    }
+
+    val shortsState by viewModel.shortsState.collectAsStateWithLifecycle()
+    val voiceProfilesState by viewModel.voiceProfilesState.collectAsStateWithLifecycle()
+    val exportsState by viewModel.exportsState.collectAsStateWithLifecycle()
+    val newsState by viewModel.newsState.collectAsStateWithLifecycle()
+    val selectedLanguage by viewModel.selectedLanguage.collectAsStateWithLifecycle()
+    val channelHandle by viewModel.channelHandle.collectAsStateWithLifecycle()
+    val activeShortId by viewModel.activeShortId.collectAsStateWithLifecycle()
+    val isGeneratingScript by viewModel.isGeneratingScript.collectAsStateWithLifecycle()
+    val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
+    val isCloning by viewModel.isCloningVoice.collectAsStateWithLifecycle()
+    val isSynthesizing by viewModel.isSynthesizingVoice.collectAsStateWithLifecycle()
+    val isPreviewingMusic by viewModel.isPreviewingMusic.collectAsStateWithLifecycle()
+    val amplitude by viewModel.micAmplitude.collectAsStateWithLifecycle()
+    val lastSample by viewModel.lastPickedSample.collectAsStateWithLifecycle()
+    val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
+    val exportProgress by viewModel.exportProgress.collectAsStateWithLifecycle()
+    val recentBundles by viewModel.recentBundles.collectAsStateWithLifecycle()
+    val copyrightReport by viewModel.copyrightReport.collectAsStateWithLifecycle()
+    val isCheckingCopyright by viewModel.isCheckingCopyright.collectAsStateWithLifecycle()
+    val safePhotosState by viewModel.safePhotosState.collectAsStateWithLifecycle()
+    val isApplyingSafePhoto by viewModel.isApplyingSafePhoto.collectAsStateWithLifecycle()
+    val isGeneratingFreeTts by viewModel.isGeneratingFreeTts.collectAsStateWithLifecycle()
+    val isBuildingSlideshow by viewModel.isBuildingSlideshow.collectAsStateWithLifecycle()
+    val brandKit by viewModel.brandKit.collectAsStateWithLifecycle()
+    val youTubeChannel by viewModel.youTubeChannel.collectAsStateWithLifecycle()
+    val isUploadingToYouTube by viewModel.isUploadingToYouTube.collectAsStateWithLifecycle()
+    val youTubeUploadProgress by viewModel.youTubeUploadProgress.collectAsStateWithLifecycle()
+    val lastYouTubeUpload by viewModel.lastYouTubeUpload.collectAsStateWithLifecycle()
+    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+
+    LaunchedEffect(toastMessage) {
+        val msg = toastMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearToast()
+        }
+    }
+
+    val shortsList = (shortsState as? UiState.Success)?.data.orEmpty()
+    val activeShort = remember(shortsList, activeShortId) {
+        shortsList.firstOrNull { it.id == activeShortId } ?: shortsList.firstOrNull()
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        STUDIO_TABS.forEachIndexed { idx, tab ->
+                            val selected = selectedTab == idx
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { selectedTab = idx },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    ) {
+                        STUDIO_TABS.forEachIndexed { idx, tab ->
+                            val selected = selectedTab == idx
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { selectedTab = idx },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (selectedTab) {
+                        0 -> NewsDeskScreen(
+                            newsState = newsState,
+                            selectedLanguage = selectedLanguage,
+                            isGenerating = isGeneratingScript,
+                            channelHandle = channelHandle,
+                            onLanguageChange = viewModel::setFeedLanguage,
+                            onRefresh = { viewModel.refreshNews() },
+                            onGenerateShort = { headline, summary, sourceName, sourceUrl, category, outputLanguage, targetSeconds, hookStyle ->
+                                viewModel.generateShortFromArticle(
+                                    headline = headline,
+                                    summary = summary,
+                                    sourceName = sourceName,
+                                    sourceUrl = sourceUrl,
+                                    category = category,
+                                    outputLanguage = outputLanguage,
+                                    targetSeconds = targetSeconds,
+                                    hookStyle = hookStyle,
+                                    onCreated = { selectedTab = 1 }
+                                )
+                            }
+                        )
+
+                        1 -> ShortEditorScreen(
+                            activeShort = activeShort,
+                            channelHandle = channelHandle,
+                            isPreviewingMusic = isPreviewingMusic,
+                            safePhotosState = safePhotosState,
+                            isApplyingSafePhoto = isApplyingSafePhoto,
+                            onUpdateEditConfig = viewModel::updateShortEditConfig,
+                            onSaveContent = viewModel::updateShortContent,
+                            onToggleMusicPreview = viewModel::toggleMusicPreview,
+                            onImportCustomMusic = viewModel::importCustomMusicFromUri,
+                            onImportCustomImage = viewModel::importCustomImageFromUri,
+                            onSearchSafePhotos = viewModel::searchSafeRealPhotos,
+                            onApplySafePhoto = viewModel::applySafeRealPhoto,
+                            isBuildingSlideshow = isBuildingSlideshow,
+                            onAutoBuildSlideshow = viewModel::autoBuildRealPhotoSlideshow,
+                            onAddPhotoToSlideshow = viewModel::addPhotoToSlideshow,
+                            onRemoveSlideshowImage = viewModel::removeSlideshowImage,
+                            onApplyBrandKit = viewModel::applyBrandKitToShort,
+                            onOpenVoiceStudio = { selectedTab = 2 },
+                            onOpenExportHub = { selectedTab = 3 }
+                        )
+
+                        2 -> VoiceStudioScreen(
+                            activeShort = activeShort,
+                            isRecording = isRecording,
+                            isGeneratingFreeTts = isGeneratingFreeTts,
+                            amplitude = amplitude,
+                            onGenerateFreeVoiceover = viewModel::generateFreeOnDeviceVoiceover,
+                            onImportVoiceoverAudio = viewModel::importVoiceoverAudioFromUri,
+                            onStartShortRecording = viewModel::startVoiceRecording,
+                            onStopShortRecording = viewModel::stopShortVoiceoverRecording,
+                            onPreviewShortVoice = viewModel::playShortVoiceover,
+                            onNotify = viewModel::showToast
+                        )
+
+                        3 -> ExportHubScreen(
+                            shortsState = shortsState,
+                            exportsState = exportsState,
+                            activeShort = activeShort,
+                            channelHandle = channelHandle,
+                            isExporting = isExporting,
+                            exportProgress = exportProgress,
+                            recentBundles = recentBundles,
+                            copyrightReport = copyrightReport,
+                            isCheckingCopyright = isCheckingCopyright,
+                            onSelectShort = { id ->
+                                viewModel.selectActiveShort(id)
+                            },
+                            onDeleteShort = viewModel::deleteShort,
+                            onExportFormats = viewModel::exportFormats,
+                            onRunCopyrightCheck = viewModel::runCopyrightCheck,
+                            onApplyCopyrightRewrite = viewModel::applyCopyrightRewrite,
+                            onSwitchToRoyaltyFreeMusic = viewModel::switchToRoyaltyFreeMusic,
+                            onApplyTrendOptimization = viewModel::applyTrendOptimization,
+                            onEditScriptManually = { id ->
+                                viewModel.selectActiveShort(id)
+                                selectedTab = 1
+                            },
+                            brandKit = brandKit,
+                            onSaveBrandKit = viewModel::saveBrandKit,
+                            onImportBrandLogo = viewModel::importBrandLogoFromUri,
+                            youTubeUploadService = viewModel.youTubeUploadService,
+                            youTubeChannel = youTubeChannel,
+                            isUploadingToYouTube = isUploadingToYouTube,
+                            youTubeUploadProgress = youTubeUploadProgress,
+                            lastYouTubeUpload = lastYouTubeUpload,
+                            onYouTubeAuthorized = viewModel::onYouTubeAuthorized,
+                            onDisconnectYouTube = viewModel::disconnectYouTube,
+                            onUploadToYouTube = viewModel::uploadShortToYouTube,
+                            onSaveChannelHandle = viewModel::saveChannelHandle,
+                            onSignOut = {
+                                viewModel.stopAllAudio()
+                                signOutUser(credentialManager, scope)
+                            },
+                            onNotify = viewModel::showToast
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

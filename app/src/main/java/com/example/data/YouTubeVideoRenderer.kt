@@ -1,0 +1,834 @@
+package com.example.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.util.Log
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.sin
+
+private const val TAG = "YouTubeVideoRenderer"
+
+data class RenderedBundle(
+    val format: YouTubeFormat,
+    val mp4File: File,
+    val srtFile: File,
+    val vttFile: File,
+    val metadataFile: File,
+    val mediaStoreUri: Uri?,
+    val width: Int,
+    val height: Int,
+    val durationMs: Long
+)
+
+class YouTubeVideoRenderer(private val context: Context) {
+
+    suspend fun renderFormat(
+        short: ShortProject,
+        format: YouTubeFormat,
+        channelHandle: String,
+        voiceoverFile: File?,
+        onProgress: (Float) -> Unit = {}
+    ): Result<RenderedBundle> = withContext(Dispatchers.Default) {
+        try {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safeBase = short.title.lowercase()
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .take(28)
+                .ifBlank { "news_short" }
+            val stamp = System.currentTimeMillis()
+            val mp4File = File(exportDir, "${safeBase}_${format.fileSuffix}_$stamp.mp4")
+            val srtFile = File(exportDir, "${safeBase}_${format.fileSuffix}_$stamp.srt")
+            val vttFile = File(exportDir, "${safeBase}_${format.fileSuffix}_$stamp.vtt")
+            val metaFile = File(exportDir, "${safeBase}_youtube_metadata.txt")
+
+            // Always generate SRT, VTT, and metadata files
+            srtFile.writeText(buildSrt(short.captions))
+            vttFile.writeText(buildVtt(short.captions))
+            metaFile.writeText(buildMetadataText(short))
+
+            // Use safe broadcast encoder dimensions (even integers, capped cleanly for reliable emulator encoding)
+            val (renderW, renderH) = resolveRenderSize(format)
+            val fps = 24
+            val baseDurationMs = maxOf(
+                short.audioDurationMs.coerceIn(6_000L, 60_000L),
+                short.captions.lastOrNull()?.endMs?.coerceIn(6_000L, 60_000L) ?: 15_000L
+            )
+            val speed = short.editConfig.playbackSpeed.coerceIn(0.75, 1.5)
+            val effectiveDurationMs = (baseDurationMs / speed).toLong().coerceIn(5_000L, 60_000L)
+            val totalFrames = ((effectiveDurationMs / 1000.0) * fps).toInt().coerceAtLeast(24)
+
+            val bgBitmap = loadBackgroundBitmap(
+                preset = short.presetEnum,
+                customImageFileName = short.editConfig.customImageFileName,
+                w = renderW,
+                h = renderH
+            )
+            val slideshowBitmaps = if (short.editConfig.slideshowEnabled) {
+                short.editConfig.slideshowImageList.mapNotNull { loadSafeImageBitmap(it, renderW, renderH) }
+            } else emptyList()
+            val brandLogoBitmap = if (short.editConfig.brandWatermarkEnabled && short.editConfig.brandLogoFileName.isNotBlank()) {
+                loadSafeImageBitmap(short.editConfig.brandLogoFileName, 96, 96)
+            } else null
+
+            val displayTypeface = loadSafeTypeface(R.font.barlow_condensed, Typeface.DEFAULT_BOLD)
+            val bodyTypeface = loadSafeTypeface(R.font.plus_jakarta_sans, Typeface.DEFAULT)
+            val tamilTypeface = loadSafeTypeface(R.font.noto_sans_tamil, bodyTypeface)
+
+            // Check if we have a real AAC (.m4a) voiceover to mux
+            val aacVoice = voiceoverFile?.takeIf { it.exists() && it.length() > 1024 && it.extension.lowercase() in listOf("m4a", "mp4") }
+            val musicPcm = if (aacVoice == null && short.editConfig.musicEnum != MusicTrack.NONE) {
+                BackgroundMusicEngine.synthesizePcm(
+                    track = short.editConfig.musicEnum,
+                    durationMs = effectiveDurationMs,
+                    volume = short.editConfig.musicVolume.toFloat()
+                )
+            } else {
+                ShortArray(0)
+            }
+
+            try {
+                encodeMp4(
+                    outputFile = mp4File,
+                    width = renderW,
+                    height = renderH,
+                    fps = fps,
+                    totalFrames = totalFrames,
+                    short = short,
+                    format = format,
+                    channelHandle = channelHandle,
+                    bgBitmap = bgBitmap,
+                    slideshowBitmaps = slideshowBitmaps,
+                    brandLogoBitmap = brandLogoBitmap,
+                    displayTypeface = displayTypeface,
+                    bodyTypeface = bodyTypeface,
+                    tamilTypeface = tamilTypeface,
+                    aacVoiceFile = aacVoice,
+                    musicPcm = musicPcm,
+                    durationMs = effectiveDurationMs,
+                    onProgress = onProgress
+                )
+            } finally {
+                bgBitmap?.recycle()
+                slideshowBitmaps.forEach { it.recycle() }
+                brandLogoBitmap?.recycle()
+            }
+
+            val mediaUri = saveToMediaStore(mp4File, format)
+            saveCaptionToDownloads(srtFile, "text/plain")
+            saveCaptionToDownloads(vttFile, "text/vtt")
+
+            onProgress(1f)
+            Result.success(
+                RenderedBundle(
+                    format = format,
+                    mp4File = mp4File,
+                    srtFile = srtFile,
+                    vttFile = vttFile,
+                    metadataFile = metaFile,
+                    mediaStoreUri = mediaUri,
+                    width = renderW,
+                    height = renderH,
+                    durationMs = effectiveDurationMs
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "renderFormat failed for ${format.name}", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun resolveRenderSize(format: YouTubeFormat): Pair<Int, Int> {
+        // Use crisp 720p-class dimensions that encode reliably on both devices and emulators
+        return when (format) {
+            YouTubeFormat.SHORTS_9_16 -> 720 to 1280
+            YouTubeFormat.LANDSCAPE_16_9 -> 1280 to 720
+            YouTubeFormat.SQUARE_1_1 -> 720 to 720
+            YouTubeFormat.PORTRAIT_4_5 -> 720 to 900
+        }
+    }
+
+    private fun encodeMp4(
+        outputFile: File,
+        width: Int,
+        height: Int,
+        fps: Int,
+        totalFrames: Int,
+        short: ShortProject,
+        format: YouTubeFormat,
+        channelHandle: String,
+        bgBitmap: Bitmap?,
+        slideshowBitmaps: List<Bitmap>,
+        brandLogoBitmap: Bitmap?,
+        displayTypeface: Typeface,
+        bodyTypeface: Typeface,
+        tamilTypeface: Typeface,
+        aacVoiceFile: File?,
+        musicPcm: ShortArray,
+        durationMs: Long,
+        onProgress: (Float) -> Unit
+    ) {
+        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, 3_500_000)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+
+        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        encoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val inputSurface = encoder.createInputSurface()
+        encoder.start()
+
+        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var videoTrackIndex = -1
+        var audioTrackIndex = -1
+        var muxerStarted = false
+
+        var voiceExtractor: MediaExtractor? = null
+        var voiceTrackIdx = -1
+        if (aacVoiceFile != null) {
+            try {
+                val ex = MediaExtractor()
+                ex.setDataSource(aacVoiceFile.absolutePath)
+                for (i in 0 until ex.trackCount) {
+                    val f = ex.getTrackFormat(i)
+                    val mime = f.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/")) {
+                        ex.selectTrack(i)
+                        voiceExtractor = ex
+                        voiceTrackIdx = i
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Skipping voice mux due to extractor error: ${e.message}")
+            }
+        }
+
+        val bufferInfo = MediaCodec.BufferInfo()
+        val frameDurationUs = 1_000_000L / fps
+
+        try {
+            for (frameIdx in 0 until totalFrames) {
+                val progress = frameIdx.toFloat() / totalFrames.coerceAtLeast(1)
+                val timeMs = (progress * durationMs).toLong()
+
+                val canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    inputSurface.lockHardwareCanvas()
+                } else {
+                    inputSurface.lockCanvas(null)
+                }
+                try {
+                    drawVideoFrame(
+                        canvas = canvas,
+                        width = width,
+                        height = height,
+                        timeMs = timeMs,
+                        durationMs = durationMs,
+                        progress = progress,
+                        short = short,
+                        format = format,
+                        channelHandle = channelHandle,
+                        bgBitmap = bgBitmap,
+                        slideshowBitmaps = slideshowBitmaps,
+                        brandLogoBitmap = brandLogoBitmap,
+                        displayTypeface = displayTypeface,
+                        bodyTypeface = bodyTypeface,
+                        tamilTypeface = tamilTypeface
+                    )
+                } finally {
+                    inputSurface.unlockCanvasAndPost(canvas)
+                }
+
+                // Drain encoded video buffers
+                drainEncoder(encoder, bufferInfo, endOfStream = false) { outBuf, info ->
+                    if (!muxerStarted) {
+                        videoTrackIndex = muxer.addTrack(encoder.outputFormat)
+                        if (voiceExtractor != null && voiceTrackIdx >= 0) {
+                            audioTrackIndex = muxer.addTrack(voiceExtractor.getTrackFormat(voiceTrackIdx))
+                        }
+                        muxer.start()
+                        muxerStarted = true
+                    }
+                    if (videoTrackIndex >= 0 && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        info.presentationTimeUs = frameIdx * frameDurationUs
+                        outBuf.position(info.offset)
+                        outBuf.limit(info.offset + info.size)
+                        muxer.writeSampleData(videoTrackIndex, outBuf, info)
+                    }
+                }
+
+                if (frameIdx % 6 == 0) {
+                    onProgress(progress * 0.85f)
+                }
+            }
+
+            encoder.signalEndOfInputStream()
+            drainEncoder(encoder, bufferInfo, endOfStream = true) { outBuf, info ->
+                if (!muxerStarted) {
+                    videoTrackIndex = muxer.addTrack(encoder.outputFormat)
+                    muxer.start()
+                    muxerStarted = true
+                }
+                if (videoTrackIndex >= 0 && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                    outBuf.position(info.offset)
+                    outBuf.limit(info.offset + info.size)
+                    muxer.writeSampleData(videoTrackIndex, outBuf, info)
+                }
+            }
+
+            // Write AAC voiceover track samples if present and muxer started
+            if (muxerStarted && voiceExtractor != null && audioTrackIndex >= 0) {
+                val maxAudioSize = 256 * 1024
+                val audioBuf = ByteBuffer.allocate(maxAudioSize)
+                val audioInfo = MediaCodec.BufferInfo()
+                while (true) {
+                    val sampleSize = voiceExtractor.readSampleData(audioBuf, 0)
+                    if (sampleSize < 0) break
+                    val sampleTime = voiceExtractor.sampleTime
+                    if (sampleTime > durationMs * 1000L) break
+                    audioInfo.offset = 0
+                    audioInfo.size = sampleSize
+                    audioInfo.presentationTimeUs = sampleTime.coerceAtLeast(0L)
+                    audioInfo.flags = voiceExtractor.sampleFlags
+                    muxer.writeSampleData(audioTrackIndex, audioBuf, audioInfo)
+                    voiceExtractor.advance()
+                }
+            }
+
+            // Suppress unused warning for optional PCM bed reference when exporting companion audio
+            if (musicPcm.isNotEmpty() && aacVoiceFile == null) {
+                val wavBed = File(outputFile.parentFile, outputFile.nameWithoutExtension + "_music.wav")
+                BackgroundMusicEngine.writeWavFile(wavBed, musicPcm)
+            }
+        } finally {
+            try {
+                voiceExtractor?.release()
+            } catch (_: Exception) {
+            }
+            try {
+                encoder.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                encoder.release()
+            } catch (_: Exception) {
+            }
+            try {
+                inputSurface.release()
+            } catch (_: Exception) {
+            }
+            try {
+                if (muxerStarted) muxer.stop()
+                muxer.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun drainEncoder(
+        encoder: MediaCodec,
+        bufferInfo: MediaCodec.BufferInfo,
+        endOfStream: Boolean,
+        onEncoded: (ByteBuffer, MediaCodec.BufferInfo) -> Unit
+    ) {
+        val timeoutUs = if (endOfStream) 10_000L else 0L
+        var attempts = 0
+        while (attempts < 40) {
+            val status = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
+            when {
+                status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                    if (!endOfStream) break
+                    attempts++
+                }
+                status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                status >= 0 -> {
+                    val outBuf = encoder.getOutputBuffer(status)
+                    if (outBuf != null) {
+                        onEncoded(outBuf, bufferInfo)
+                    }
+                    encoder.releaseOutputBuffer(status, false)
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                }
+            }
+        }
+    }
+
+    private fun drawVideoFrame(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        timeMs: Long,
+        durationMs: Long,
+        progress: Float,
+        short: ShortProject,
+        format: YouTubeFormat,
+        channelHandle: String,
+        bgBitmap: Bitmap?,
+        slideshowBitmaps: List<Bitmap>,
+        brandLogoBitmap: Bitmap?,
+        displayTypeface: Typeface,
+        bodyTypeface: Typeface,
+        tamilTypeface: Typeface
+    ) {
+        val config = short.editConfig
+        val accentHex = config.accentColorEnum.hex.toInt()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Pick active scene bitmap when multi-scene slideshow is enabled
+        val activeBgBitmap = if (slideshowBitmaps.isNotEmpty()) {
+            val segIdx = short.captions.indexOfFirst { timeMs in it.startMs..it.endMs }
+            val fallbackIdx = (progress * slideshowBitmaps.size).toInt()
+            val idx = (if (segIdx >= 0) segIdx else fallbackIdx).coerceAtLeast(0) % slideshowBitmaps.size
+            slideshowBitmaps[idx]
+        } else bgBitmap
+
+        // 1. Background image with Scene Motion
+        canvas.drawColor(Color.parseColor("#0B0E14"))
+        if (activeBgBitmap != null) {
+            val scale = when (config.motionEnum) {
+                SceneMotion.KEN_BURNS_ZOOM -> 1.0f + 0.10f * progress
+                SceneMotion.PAN_DRIFT -> 1.12f
+                SceneMotion.PULSE_BEATS -> 1.04f + 0.03f * abs(sin(timeMs / 420.0)).toFloat()
+                SceneMotion.STATIC_CLEAN -> 1.0f
+            }
+            val dx = when (config.motionEnum) {
+                SceneMotion.PAN_DRIFT -> (-width * 0.06f) + (width * 0.12f * progress)
+                else -> 0f
+            }
+            val dstW = width * scale
+            val dstH = height * scale
+            val left = (width - dstW) / 2f + dx
+            val top = (height - dstH) / 2f
+            canvas.drawBitmap(activeBgBitmap, null, RectF(left, top, left + dstW, top + dstH), paint)
+        }
+
+        // Subtle atmospheric gradient scrim for crisp legibility
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, height.toFloat(),
+            intArrayOf(Color.argb(190, 8, 11, 18), Color.argb(115, 11, 14, 20), Color.argb(235, 8, 11, 18)),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        paint.shader = null
+
+        // Color filter preset tint
+        val filterTint = when (config.filterEnum) {
+            ColorFilterPreset.CINEMA_WARM -> Color.argb(42, 255, 138, 0)
+            ColorFilterPreset.COOL_NEWS -> Color.argb(42, 0, 180, 216)
+            ColorFilterPreset.HIGH_CONTRAST -> Color.argb(36, 0, 0, 0)
+            ColorFilterPreset.VIGNETTE -> Color.argb(66, 0, 0, 0)
+            ColorFilterPreset.NONE -> 0
+        }
+        if (filterTint != 0) {
+            val filterPaint = Paint().apply { color = filterTint }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), filterPaint)
+        }
+
+        val templateAccent = config.templateEnum.accentHex.toInt()
+        val topAccentPaint = Paint().apply { color = templateAccent }
+        canvas.drawRect(0f, 0f, width.toFloat(), height * 0.008f, topAccentPaint)
+
+        val pad = width * 0.06f
+        val topBadgeY = height * 0.055f
+
+        // 2. Top live badge + format / handle
+        val badgeLabel = config.badgeText.ifBlank { short.category.take(12) }.uppercase()
+        val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = templateAccent }
+        val badgeRect = RectF(pad, topBadgeY, pad + width * 0.27f, topBadgeY + height * 0.042f)
+        canvas.drawRoundRect(badgeRect, 12f, 12f, badgeBg)
+
+        val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (config.templateEnum == NewsTemplate.DAILY_DIGEST_CLEAN) Color.parseColor("#0B0E14") else Color.WHITE
+            textSize = min(width, height) * 0.030f
+            typeface = displayTypeface
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            badgeLabel.take(12),
+            badgeRect.centerX(),
+            badgeRect.centerY() + badgeText.textSize * 0.34f,
+            badgeText
+        )
+
+        val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(220, 245, 247, 250)
+            textSize = min(width, height) * 0.028f
+            typeface = bodyTypeface
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(channelHandle, width - pad, badgeRect.centerY() + handlePaint.textSize * 0.35f, handlePaint)
+        if (brandLogoBitmap != null) {
+            val logoSize = min(width, height) * 0.044f
+            val textW = handlePaint.measureText(channelHandle)
+            val logoRight = (width - pad - textW - 12f).coerceAtLeast(badgeRect.right + logoSize + 12f)
+            val logoTop = badgeRect.centerY() - logoSize / 2f
+            val logoRect = RectF(logoRight - logoSize, logoTop, logoRight, logoTop + logoSize)
+            canvas.drawBitmap(brandLogoBitmap, null, logoRect, paint)
+        }
+
+        // 3. Layout-specific headline card
+        val headlineText = short.thumbnailHook.ifBlank { short.title }
+        val headlinePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = min(width, height) * (if (format == YouTubeFormat.LANDSCAPE_16_9) 0.068f else 0.062f)
+            typeface = if (headlineText.containsTamilScript()) tamilTypeface else displayTypeface
+        }
+        val headlineTop = when (config.layoutEnum) {
+            VideoLayoutStyle.SPLIT_HEADLINE -> height * 0.14f
+            VideoLayoutStyle.TICKER_BROADCAST -> height * 0.13f
+            VideoLayoutStyle.FULL_CINEMATIC -> height * 0.19f
+            VideoLayoutStyle.MINIMAL_CARD -> height * 0.22f
+        }
+        val headlineLayout = StaticLayout.Builder.obtain(
+            headlineText, 0, headlineText.length, headlinePaint, (width - pad * 2).toInt().coerceAtLeast(120)
+        ).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(3).build()
+
+        canvas.save()
+        canvas.translate(pad, headlineTop)
+        headlineLayout.draw(canvas)
+        canvas.restore()
+
+        // 4. Active Caption Segment with Animation
+        val seg = short.captions.firstOrNull { timeMs in it.startMs..it.endMs }
+            ?: short.captions.lastOrNull()
+        if (seg != null) {
+            val segDuration = (seg.endMs - seg.startMs).coerceAtLeast(400L).toFloat()
+            val segProgress = ((timeMs - seg.startMs).toFloat() / segDuration).coerceIn(0f, 1f)
+            val animFactor = (segProgress / 0.22f).coerceIn(0f, 1f)
+
+            val captionDisplayText = when (config.animationEnum) {
+                CaptionAnimation.TYPEWRITER -> {
+                    val count = (seg.text.length * (segProgress / 0.65f).coerceIn(0.15f, 1f)).toInt()
+                    seg.text.take(count.coerceAtLeast(1))
+                }
+                else -> seg.text
+            }
+            val scaleCap = when (config.animationEnum) {
+                CaptionAnimation.POP_SCALE -> 0.88f + 0.12f * animFactor
+                else -> 1f
+            }
+            val offsetY = when (config.animationEnum) {
+                CaptionAnimation.SLIDE_UP -> (1f - animFactor) * 44f
+                else -> 0f
+            }
+            val alphaCap = when (config.animationEnum) {
+                CaptionAnimation.FADE_GLOW -> (animFactor * 255).toInt().coerceIn(80, 255)
+                else -> 255
+            }
+
+            val captionCenterY = height * (if (config.layoutEnum == VideoLayoutStyle.FULL_CINEMATIC) 0.62f else 0.56f)
+            val captionCardW = width - pad * 1.8f
+            val cardRect = RectF(
+                (width - captionCardW) / 2f,
+                captionCenterY - height * 0.12f,
+                (width + captionCardW) / 2f,
+                captionCenterY + height * 0.12f
+            )
+
+            if (config.layoutEnum != VideoLayoutStyle.FULL_CINEMATIC) {
+                val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(195, 19, 24, 34)
+                }
+                canvas.drawRoundRect(cardRect, 24f, 24f, cardBg)
+                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3f
+                    color = accentHex
+                    alpha = 180
+                }
+                canvas.drawRoundRect(cardRect, 24f, 24f, borderPaint)
+            }
+
+            val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentHex
+                alpha = alphaCap
+                textSize = min(width, height) * 0.050f * config.captionScale.toFloat()
+                typeface = if (captionDisplayText.containsTamilScript()) tamilTypeface else bodyTypeface
+            }
+            val capLayout = StaticLayout.Builder.obtain(
+                captionDisplayText,
+                0,
+                captionDisplayText.length,
+                captionPaint,
+                (captionCardW - pad).toInt().coerceAtLeast(100)
+            ).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(4).build()
+
+            canvas.save()
+            canvas.translate(width / 2f, captionCenterY + offsetY)
+            canvas.scale(scaleCap, scaleCap)
+            canvas.translate(-((captionCardW - pad) / 2f), -capLayout.height / 2f)
+            capLayout.draw(canvas)
+            canvas.restore()
+        }
+
+        // 4b. Viewer Question & Poll Card (drives YouTube Shorts comments)
+        if (config.showViewerQuestion && config.viewerQuestion.isNotBlank()) {
+            val qCardW = width - pad * 2.2f
+            val qTop = if (config.showWaveform) height * 0.705f else height * 0.74f
+            val qRect = RectF(
+                (width - qCardW) / 2f,
+                qTop,
+                (width + qCardW) / 2f,
+                qTop + height * 0.085f
+            )
+            val qBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 11, 14, 20) }
+            canvas.drawRoundRect(qRect, 18f, 18f, qBg)
+            val qBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f
+                color = templateAccent
+                alpha = 210
+            }
+            canvas.drawRoundRect(qRect, 18f, 18f, qBorder)
+
+            val qTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = min(width, height) * 0.028f
+                typeface = if (config.viewerQuestion.containsTamilScript()) tamilTypeface else bodyTypeface
+            }
+            val qLayout = StaticLayout.Builder.obtain(
+                config.viewerQuestion,
+                0,
+                config.viewerQuestion.length,
+                qTextPaint,
+                (qCardW - pad).toInt().coerceAtLeast(100)
+            ).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(2).build()
+            canvas.save()
+            canvas.translate((width - (qCardW - pad)) / 2f, qTop + height * 0.014f)
+            qLayout.draw(canvas)
+            canvas.restore()
+
+            val pollLabel = listOf(config.viewerOptionA, config.viewerOptionB)
+                .filter { it.isNotBlank() }
+                .joinToString("   •   ")
+            if (pollLabel.isNotBlank()) {
+                val pPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = accentHex
+                    textSize = min(width, height) * 0.024f
+                    typeface = if (pollLabel.containsTamilScript()) tamilTypeface else displayTypeface
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText(pollLabel, width / 2f, qRect.bottom - height * 0.016f, pPaint)
+            }
+        }
+
+        // 5. Animated Audio Spectrum Waveform
+        if (config.showWaveform) {
+            val barCount = 24
+            val waveW = width - pad * 2f
+            val barGap = waveW / barCount
+            val waveBottom = if (config.showTickerBar) height * 0.85f else height * 0.90f
+            val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#00C2D1") }
+            for (b in 0 until barCount) {
+                val amp = 0.25f + 0.75f * abs(sin(timeMs / 170.0 + b * 0.55)).toFloat()
+                val bh = height * 0.055f * amp
+                val bx = pad + b * barGap + barGap * 0.2f
+                canvas.drawRoundRect(
+                    RectF(bx, waveBottom - bh, bx + barGap * 0.58f, waveBottom),
+                    6f, 6f, wavePaint
+                )
+            }
+        }
+
+        // 6. Breaking Ticker Bar
+        if (config.showTickerBar) {
+            val tickerTop = height * 0.885f
+            val tickerBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = templateAccent }
+            canvas.drawRect(0f, tickerTop, width.toFloat(), height * 0.945f, tickerBg)
+            val tickerText = "${short.sourceHeadline}   •   ${channelHandle}   •   ${short.category.uppercase()}   "
+            val tPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (config.templateEnum == NewsTemplate.DAILY_DIGEST_CLEAN) Color.parseColor("#0B0E14") else Color.WHITE
+                textSize = min(width, height) * 0.030f
+                typeface = if (tickerText.containsTamilScript()) tamilTypeface else displayTypeface
+            }
+            val textWidth = tPaint.measureText(tickerText).coerceAtLeast(width.toFloat())
+            val scrollX = -((timeMs / 12f) % textWidth)
+            canvas.drawText(tickerText, scrollX, tickerTop + height * 0.042f, tPaint)
+            canvas.drawText(tickerText, scrollX + textWidth, tickerTop + height * 0.042f, tPaint)
+        }
+
+        // 7. Top / Bottom Progress Bar
+        if (config.showProgressBar) {
+            val barH = height * 0.010f
+            val trackPaint = Paint().apply { color = Color.argb(90, 255, 255, 255) }
+            canvas.drawRect(0f, height - barH, width.toFloat(), height.toFloat(), trackPaint)
+            val fillPaint = Paint().apply { color = accentHex }
+            canvas.drawRect(0f, height - barH, width * progress, height.toFloat(), fillPaint)
+        }
+    }
+
+    private fun loadSafeImageBitmap(fileName: String, w: Int, h: Int): Bitmap? {
+        if (fileName.isBlank()) return null
+        return try {
+            val imagesDir = File(context.filesDir, "images")
+            val customFile = File(imagesDir, File(fileName).name)
+            if (!customFile.canonicalPath.startsWith(imagesDir.canonicalPath + File.separator)) return null
+            if (!customFile.exists()) return null
+            val decoded = BitmapFactory.decodeFile(customFile.absolutePath) ?: return null
+            Bitmap.createScaledBitmap(decoded, w, h, true)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun loadBackgroundBitmap(
+        preset: BackgroundPreset,
+        customImageFileName: String,
+        w: Int,
+        h: Int
+    ): Bitmap? {
+        if (customImageFileName.isNotBlank()) {
+            loadSafeImageBitmap(customImageFileName, w, h)?.let { return it }
+        }
+        val resId = when (preset) {
+            BackgroundPreset.BREAKING -> R.drawable.img_news_bg_breaking
+            BackgroundPreset.TECH -> R.drawable.img_news_bg_tech
+            BackgroundPreset.STUDIO -> R.drawable.img_studio_hero
+            BackgroundPreset.SPORTS -> R.drawable.img_news_bg_sports
+            BackgroundPreset.CINEMA -> R.drawable.img_news_bg_cinema
+            BackgroundPreset.BUSINESS -> R.drawable.img_news_bg_business
+        }
+        return try {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            val decoded = BitmapFactory.decodeResource(context.resources, resId, opts) ?: return null
+            Bitmap.createScaledBitmap(decoded, w, h, true)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun loadSafeTypeface(resId: Int, fallback: Typeface): Typeface =
+        try {
+            ResourcesCompat.getFont(context, resId) ?: fallback
+        } catch (_: Exception) {
+            fallback
+        }
+
+    private fun String.containsTamilScript(): Boolean = any { it in '\u0B80'..'\u0BFF' }
+
+    private fun saveToMediaStore(mp4File: File, format: YouTubeFormat): Uri? {
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, mp4File.name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/NewsReelStudio/${format.fileSuffix}")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+            resolver.openOutputStream(uri)?.use { out ->
+                mp4File.inputStream().use { input -> input.copyTo(out) }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            uri
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaStore video save skipped: ${e.message}")
+            null
+        }
+    }
+
+    private fun saveCaptionToDownloads(file: File, mime: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/NewsReelStudio")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        fun buildSrt(captions: List<CaptionSegment>): String {
+            return captions.mapIndexed { idx, seg ->
+                "${idx + 1}\n${formatTime(seg.startMs, ",")} --> ${formatTime(seg.endMs, ",")}\n${seg.text}\n"
+            }.joinToString("\n")
+        }
+
+        fun buildVtt(captions: List<CaptionSegment>): String {
+            val body = captions.joinToString("\n") { seg ->
+                "${formatTime(seg.startMs, ".")} --> ${formatTime(seg.endMs, ".")}\n${seg.text}\n"
+            }
+            return "WEBVTT\n\n$body"
+        }
+
+        fun buildMetadataText(short: ShortProject): String {
+            val tags = short.hashtags.joinToString(" ")
+            return buildString {
+                appendLine("TITLE:")
+                appendLine(short.youtubeTitle)
+                appendLine()
+                appendLine("DESCRIPTION:")
+                appendLine(short.youtubeDescription)
+                appendLine()
+                appendLine("HASHTAGS:")
+                appendLine(tags)
+                appendLine()
+                appendLine("SOURCE: ${short.sourceHeadline}")
+                if (short.sourceUrl.isNotBlank()) appendLine("LINK: ${short.sourceUrl}")
+                if (short.editConfig.viewerQuestion.isNotBlank()) {
+                    appendLine()
+                    appendLine("PINNED COMMENT QUESTION:")
+                    appendLine(short.editConfig.viewerQuestion)
+                    val opts = listOf(short.editConfig.viewerOptionA, short.editConfig.viewerOptionB).filter { it.isNotBlank() }
+                    if (opts.isNotEmpty()) appendLine("Vote: ${opts.joinToString(" vs ")}")
+                }
+            }
+        }
+
+        private fun formatTime(ms: Long, millisSep: String): String {
+            val clamped = ms.coerceAtLeast(0L)
+            val h = clamped / 3_600_000
+            val m = (clamped % 3_600_000) / 60_000
+            val s = (clamped % 60_000) / 1000
+            val mil = clamped % 1000
+            return String.format("%02d:%02d:%02d%s%03d", h, m, s, millisSep, mil)
+        }
+    }
+}
