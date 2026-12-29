@@ -41,7 +41,8 @@ data class NeuralVoiceOption(
     val devicePitch: Float,
     val deviceRate: Float,
     val previewSampleEn: String,
-    val previewSampleTa: String
+    val previewSampleTa: String,
+    val directorProfile: String = "Natural warm human broadcast speaker with expressive cadence and realistic breathing."
 )
 
 data class DialogueLine(
@@ -138,7 +139,8 @@ object NeuralVoiceCatalog {
             devicePitch = 0.96f,
             deviceRate = 1.08f,
             previewSampleEn = "Breaking update from Chennai! Here is the big IPL story you need right now.",
-            previewSampleTa = "வணக்கம் சென்னை! இன்றைய முக்கிய விளையாட்டு செய்தி இதுதான்!"
+            previewSampleTa = "வணக்கம் சென்னை! இன்றைய முக்கிய விளையாட்டு செய்தி இதுதான்!",
+            directorProfile = "Energetic South Indian male TV sports and breaking-news anchor in his early 30s. Natural warm Chennai resonance, crisp diction, dynamic emphasis on key words."
         ),
         NeuralVoiceOption(
             id = "ananya_news",
@@ -154,7 +156,8 @@ object NeuralVoiceCatalog {
             devicePitch = 1.07f,
             deviceRate = 1.05f,
             previewSampleEn = "Good evening! Top five headlines from Tamil Nadu in the next sixty seconds.",
-            previewSampleTa = "வணக்கம்! இன்றைய டாப் முக்கிய செய்திகளை வேகமாக பார்ப்போம்!"
+            previewSampleTa = "வணக்கம்! இன்றைய டாப் முக்கிய செய்திகளை வேகமாக பார்ப்போம்!",
+            directorProfile = "Confident, articulate South Indian female prime-time news anchor. Warm, clear, polished human intonation with natural micro-pauses between phrases."
         ),
         NeuralVoiceOption(
             id = "master_karun",
@@ -170,7 +173,8 @@ object NeuralVoiceCatalog {
             devicePitch = 0.85f,
             deviceRate = 0.98f,
             previewSampleEn = "Vanakkam bhai! One special tea and two black coffees coming right up.",
-            previewSampleTa = "வாங்க பாய்! ஒரு ஸ்பெஷல் டீ, ரெண்டு பிளாக் காபி உடனே போட்டுடலாம்!"
+            previewSampleTa = "வாங்க பாய்! ஒரு ஸ்பெஷல் டீ, ரெண்டு பிளாக் காபி உடனே போட்டுடலாம்!",
+            directorProfile = "Friendly, seasoned South Indian male host in his late 40s with a warm smile in his voice. Natural everyday conversational rhythm like a beloved local narrator."
         ),
         NeuralVoiceOption(
             id = "arjun_brisk",
@@ -186,7 +190,8 @@ object NeuralVoiceCatalog {
             devicePitch = 1.04f,
             deviceRate = 1.12f,
             previewSampleEn = "Master, one boost without sugar! Hurry up, match is starting in five minutes!",
-            previewSampleTa = "மாஸ்டர், சுகர் இல்லாம ஒரு பூஸ்ட் போடுங்க! மேட்ச் ஸ்டார்ட் ஆகிடுச்சு!"
+            previewSampleTa = "மாஸ்டர், சுகர் இல்லாம ஒரு பூஸ்ட் போடுங்க! மேட்ச் ஸ்டார்ட் ஆகிடுச்சு!",
+            directorProfile = "Lively, relatable 24-year-old Chennai college grad / YouTuber. Quick, expressive, natural human timing without sounding rushed or robotic."
         ),
         NeuralVoiceOption(
             id = "divya_friendly",
@@ -198,11 +203,12 @@ object NeuralVoiceCatalog {
             bestFor = "Explainers, finance tips & lively buyer roles",
             supportsTamil = true,
             supportsTanglish = true,
-            geminiVoiceName = "Aoede",
+            geminiVoiceName = "Sulafat",
             devicePitch = 1.12f,
             deviceRate = 1.03f,
             previewSampleEn = "Here is the simple math behind why this savings rule works so well in India.",
-            previewSampleTa = "இந்த சிம்பிள் ஃபார்முலா உங்க பணத்தை எப்படி சேமிக்க உதவுதுன்னு பாருங்க."
+            previewSampleTa = "இந்த சிம்பிள் ஃபார்முலா உங்க பணத்தை எப்படி சேமிக்க உதவுதுன்னு பாருங்க.",
+            directorProfile = "Warm, engaging Indian female explainer host speaking directly to a friend. Genuine emotional inflection, gentle breath pauses, crisp natural pronunciation."
         ),
         NeuralVoiceOption(
             id = "vidya_calm",
@@ -214,11 +220,12 @@ object NeuralVoiceCatalog {
             bestFor = "Human-interest stories, calm documentaries & polite roles",
             supportsTamil = true,
             supportsTanglish = true,
-            geminiVoiceName = "Zephyr",
+            geminiVoiceName = "Aoede",
             devicePitch = 1.01f,
             deviceRate = 0.94f,
             previewSampleEn = "Sometimes a quiet moment teaches us more than a hundred loud headlines.",
-            previewSampleTa = "சில நேரங்களில் அமைதியான கதைகள் நமக்கு பெரிய பாடத்தை சொல்லிக் கொடுக்கும்."
+            previewSampleTa = "சில நேரங்களில் அமைதியான கதைகள் நமக்கு பெரிய பாடத்தை சொல்லிக் கொடுக்கும்.",
+            directorProfile = "Soft, empathetic South Indian female storyteller. Gentle warmth, thoughtful human pacing, authentic emotional pauses."
         ),
         NeuralVoiceOption(
             id = "hitesh_deep",
@@ -234,7 +241,42 @@ object NeuralVoiceCatalog {
             devicePitch = 0.88f,
             deviceRate = 0.96f,
             previewSampleEn = "Behind every market shift lies a clear story about people and trust.",
-            previewSampleTa = "ஒவ்வொரு பொருளாதார மாற்றத்திற்குப் பின்னும் ஒரு தெளிவான காரணம் இருக்கிறது."
+            previewSampleTa = "ஒவ்வொரு பொருளாதார மாற்றத்திற்குப் பின்னும் ஒரு தெளிவான காரணம் இருக்கிறது.",
+            directorProfile = "Deep, trustworthy Indian male documentary narrator. Rich chest voice, measured human cadence, natural warmth and authority."
+        ),
+        NeuralVoiceOption(
+            id = "ravi_doc_in",
+            displayName = "Ravi (Indian Journalist)",
+            gender = VoiceGender.MALE,
+            ageFeel = VoiceAgeFeel.ADULT,
+            energy = VoiceEnergy.CALM,
+            toneTag = "Newsline / Analysis",
+            bestFor = "4-to-6 min Newsline bulletins & explainer essays",
+            supportsTamil = true,
+            supportsTanglish = true,
+            geminiVoiceName = "Rasalgethi",
+            devicePitch = 0.94f,
+            deviceRate = 0.99f,
+            previewSampleEn = "Let us break down what actually happened today in Tamil Nadu and why it matters to you.",
+            previewSampleTa = "இன்று தமிழ்நாட்டில் நடந்த முக்கிய நிகழ்வை எளிமையாகவும் தெளிவாகவும் பார்ப்போம்.",
+            directorProfile = "Experienced Indian broadcast journalist speaking calmly and clearly with authentic South Indian English and native Tamil cadence."
+        ),
+        NeuralVoiceOption(
+            id = "meera_bright_in",
+            displayName = "Meera (Lifestyle Host)",
+            gender = VoiceGender.FEMALE,
+            ageFeel = VoiceAgeFeel.YOUNG,
+            energy = VoiceEnergy.ENERGETIC,
+            toneTag = "Bright / Reels",
+            bestFor = "Cinema updates, trending viral stories & upbeat Reels",
+            supportsTamil = true,
+            supportsTanglish = true,
+            geminiVoiceName = "Leda",
+            devicePitch = 1.09f,
+            deviceRate = 1.06f,
+            previewSampleEn = "Wait till you hear the latest buzz coming straight out of Kollywood today!",
+            previewSampleTa = "இன்றைய கோலிவுட் ஹாட் அப்டேட் கேட்டா நீங்க நிஜமாவே ஷாக் ஆகிடுவீங்க!",
+            directorProfile = "Youthful, cheerful South Indian female creator with natural smiling energy, lively conversational pacing, and authentic Tamil/Tanglish delivery."
         )
     )
 

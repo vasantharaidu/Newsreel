@@ -1103,26 +1103,51 @@ class StudioViewModel(
         viewModelScope.launch {
             _isGeneratingFreeTts.value = true
             try {
-                val fileName = "free_tts_${short.id}_${System.currentTimeMillis()}.wav"
-                audioHelper.synthesizeFreeVoiceoverToFile(
-                    text = short.fullNarrationScript,
-                    language = short.languageEnum,
-                    fileName = fileName,
-                    pitch = pitch,
-                    speechRate = rate
-                ).onSuccess { (file, durationMs) ->
+                val mix = when (short.languageEnum) {
+                    NewsLanguage.TAMIL -> com.example.data.ScriptLanguageMix.TAMIL
+                    NewsLanguage.BILINGUAL -> com.example.data.ScriptLanguageMix.TANGLISH
+                    NewsLanguage.ENGLISH -> com.example.data.ScriptLanguageMix.ENGLISH
+                }
+                val (autoVoice, _) = AutoVoiceRouter.autoSelectSingleVoice(
+                    scriptText = short.fullNarrationScript,
+                    category = short.category,
+                    mix = mix,
+                    isSkit = false
+                )
+                val activeVoice = _voiceOverridesBySpeaker.value["narrator"] ?: autoVoice
+                val audioDir = File(appContext.filesDir, "audio").apply { mkdirs() }
+                val fileName = "human_tts_${short.id}_${System.currentTimeMillis()}.wav"
+                val outFile = File(audioDir, fileName)
+
+                neuralVoiceEngine.synthesizeScriptToWav(
+                    scriptText = short.fullNarrationScript,
+                    voice = activeVoice,
+                    languageMix = mix,
+                    emotion = com.example.data.SpeechEmotionCue.WARM_EXPLAINER,
+                    speakingRate = rate.coerceIn(0.85f, 1.25f),
+                    outputFile = outFile
+                ).onSuccess { clip ->
                     repository.updateShort(
                         shortId = short.id,
                         updates = mapOf(
                             "localVoiceoverReady" to true,
-                            "audioFileName" to file.name,
-                            "audioDurationMs" to durationMs.coerceAtLeast(3000L),
+                            "audioFileName" to clip.wavFile.name,
+                            "audioDurationMs" to clip.durationMs.coerceAtLeast(3000L),
                             "status" to ShortStatus.VOICE_READY.name
                         )
                     )
-                    _toastMessage.value = "Free voiceover ready (${durationMs / 1000}s)! Saved to Short."
+                    val secs = clip.durationMs / 1000
+                    _toastMessage.value = when (clip.usedEngine) {
+                        com.example.data.VoiceProviderEngine.GEMINI_AUDIO ->
+                            "Human voice ready: ${activeVoice.displayName} (${mix.shortBadge}, ${secs}s)!"
+                        com.example.data.VoiceProviderEngine.CUSTOM_CLONE_SERVER ->
+                            "Cloned voice ready (${secs}s)!"
+                        com.example.data.VoiceProviderEngine.ON_DEVICE_NEURAL ->
+                            "Offline device voice used (${secs}s) — ${clip.fallbackReason ?: "check internet for human voice"}"
+                    }
                 }.onFailure { err ->
-                    _toastMessage.value = err.localizedMessage ?: "Could not generate free voiceover."
+                    logAndSyncNonFatal(err, "Generate Voiceover")
+                    _toastMessage.value = err.localizedMessage ?: "Could not generate voiceover."
                 }
             } finally {
                 _isGeneratingFreeTts.value = false
@@ -1709,7 +1734,11 @@ class StudioViewModel(
                     customSampleLine = sampleLine
                 ).onSuccess { clip ->
                     playAudioFile(clip.wavFile)
-                    _toastMessage.value = "Preview: ${assignment.assignedVoice.displayName} (${clip.usedEngine.badge})"
+                    _toastMessage.value = if (clip.usedEngine == com.example.data.VoiceProviderEngine.ON_DEVICE_NEURAL && clip.fallbackReason != null) {
+                        "Offline device fallback: ${assignment.assignedVoice.displayName} (${clip.fallbackReason})"
+                    } else {
+                        "Preview: ${assignment.assignedVoice.displayName} (${clip.usedEngine.badge})"
+                    }
                 }.onFailure { err ->
                     _toastMessage.value = err.localizedMessage ?: "Preview failed."
                 }

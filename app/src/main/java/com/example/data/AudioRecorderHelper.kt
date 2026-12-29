@@ -336,7 +336,7 @@ class AudioRecorderHelper(private val context: Context) {
     }
 
     /** Concatenates 16-bit PCM WAV files sharing the same header format with silence padding. */
-    private fun mergeWavFilesWithPause(parts: List<File>, output: File, pauseMs: Int): Boolean {
+    internal fun mergeWavFilesWithPause(parts: List<File>, output: File, pauseMs: Int): Boolean {
         return runCatching {
             val firstBytes = parts.first().readBytes()
             if (firstBytes.size <= 44) return false
@@ -402,7 +402,7 @@ class AudioRecorderHelper(private val context: Context) {
             Locale.US
         } else locale
 
-        // Prefer natural/neural/studio high-quality voice matching effectiveLocale
+        // Prefer Google HD/Neural/WaveNet network voices matching ta-IN / en-IN over robotic local voices
         runCatching {
             val matching = engine.voices?.filter { v ->
                 v.locale.language.equals(effectiveLocale.language, ignoreCase = true) &&
@@ -411,18 +411,20 @@ class AudioRecorderHelper(private val context: Context) {
             val bestVoice = matching.maxByOrNull { v ->
                 var score = v.quality
                 val n = v.name.lowercase()
-                if (v.locale.country.equals(effectiveLocale.country, ignoreCase = true)) score += 200
-                if ("neural" in n || "wavenet" in n || "studio" in n) score += 300
-                if ("local" in n || !v.isNetworkConnectionRequired) score += 100
-                if ("tpd" in n || "x-tad" in n || "x-tac" in n) score += 40
+                if (v.locale.country.equals(effectiveLocale.country, ignoreCase = true)) score += 250
+                if ("neural" in n || "wavenet" in n || "studio" in n || "journey" in n || "chirp" in n) score += 400
+                if (v.isNetworkConnectionRequired || "network" in n) score += 160
+                if (v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH) score += 150
+                else if (v.quality >= android.speech.tts.Voice.QUALITY_HIGH) score += 80
                 score
             }
             if (bestVoice != null) {
                 engine.voice = bestVoice
+                Log.d(TAG, "Selected fallback TTS voice: ${bestVoice.name} (${bestVoice.locale}, quality=${bestVoice.quality}, network=${bestVoice.isNetworkConnectionRequired})")
             }
         }
-        engine.setSpeechRate(0.96f)
-        engine.setPitch(0.98f)
+        engine.setSpeechRate(0.98f)
+        engine.setPitch(1.0f)
     }
 
     private fun releaseRecorder() {
