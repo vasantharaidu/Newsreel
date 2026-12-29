@@ -105,17 +105,14 @@ class YouTubeVideoRenderer(private val context: Context) {
             val bodyTypeface = loadSafeTypeface(R.font.plus_jakarta_sans, Typeface.DEFAULT)
             val tamilTypeface = loadSafeTypeface(R.font.noto_sans_tamil, bodyTypeface)
 
-            // Check if we have a real AAC (.m4a) voiceover to mux
-            val aacVoice = voiceoverFile?.takeIf { it.exists() && it.length() > 1024 && it.extension.lowercase() in listOf("m4a", "mp4") }
-            val musicPcm = if (aacVoice == null && short.editConfig.musicEnum != MusicTrack.NONE) {
-                BackgroundMusicEngine.synthesizePcm(
-                    track = short.editConfig.musicEnum,
-                    durationMs = effectiveDurationMs,
-                    volume = short.editConfig.musicVolume.toFloat()
-                )
-            } else {
-                ShortArray(0)
-            }
+            // Prepare a real AAC (.m4a) audio track for muxing (supports .m4a/.mp4 directly, .wav via AudioTrackEncoder, or synthesized BGM)
+            val tempAacFile = File(exportDir, "tmp_audio_$stamp.m4a")
+            val muxAudioFile = prepareAacAudioTrack(
+                voiceoverFile = voiceoverFile,
+                short = short,
+                durationMs = effectiveDurationMs,
+                tempOutM4a = tempAacFile
+            )
 
             try {
                 encodeMp4(
@@ -133,8 +130,7 @@ class YouTubeVideoRenderer(private val context: Context) {
                     displayTypeface = displayTypeface,
                     bodyTypeface = bodyTypeface,
                     tamilTypeface = tamilTypeface,
-                    aacVoiceFile = aacVoice,
-                    musicPcm = musicPcm,
+                    aacVoiceFile = muxAudioFile,
                     durationMs = effectiveDurationMs,
                     onProgress = onProgress
                 )
@@ -142,6 +138,7 @@ class YouTubeVideoRenderer(private val context: Context) {
                 bgBitmap?.recycle()
                 slideshowBitmaps.forEach { it.recycle() }
                 brandLogoBitmap?.recycle()
+                if (tempAacFile.exists()) runCatching { tempAacFile.delete() }
             }
 
             val mediaUri = saveToMediaStore(mp4File, format)
@@ -180,6 +177,69 @@ class YouTubeVideoRenderer(private val context: Context) {
         }
     }
 
+    private fun prepareAacAudioTrack(
+        voiceoverFile: File?,
+        short: ShortProject,
+        durationMs: Long,
+        tempOutM4a: File
+    ): File? {
+        // 1. Existing AAC voiceover (.m4a / .mp4) — verify it holds an AAC track before handing to MediaMuxer
+        if (voiceoverFile != null && voiceoverFile.exists() && voiceoverFile.length() > 1024) {
+            val ext = voiceoverFile.extension.lowercase()
+            if (ext == "m4a" || ext == "mp4") {
+                if (hasAacTrack(voiceoverFile)) return voiceoverFile
+            } else if (ext == "wav") {
+                // 2. Encode .wav voiceover (Gemini TTS / Broadcast Master / Device TTS) directly to AAC .m4a
+                val decoded = SkitAudioStitcher.readWavToMonoSamples(voiceoverFile)
+                if (decoded != null && decoded.second.isNotEmpty()) {
+                    val encoded = AudioTrackEncoder.encodePcmToM4a(
+                        samples = decoded.second,
+                        sampleRate = decoded.first,
+                        outputM4a = tempOutM4a
+                    )
+                    if (encoded.isSuccess) return encoded.getOrNull()
+                }
+            }
+        }
+        // 3. No usable voiceover — encode royalty-free background music bed directly into the MP4
+        if (short.editConfig.musicEnum != MusicTrack.NONE && short.editConfig.musicVolume > 0.01) {
+            val musicPcm = BackgroundMusicEngine.synthesizePcm(
+                track = short.editConfig.musicEnum,
+                durationMs = durationMs,
+                volume = short.editConfig.musicVolume.toFloat()
+            )
+            if (musicPcm.isNotEmpty()) {
+                val encoded = AudioTrackEncoder.encodePcmToM4a(
+                    samples = musicPcm,
+                    sampleRate = BackgroundMusicEngine.SAMPLE_RATE,
+                    outputM4a = tempOutM4a
+                )
+                if (encoded.isSuccess) return encoded.getOrNull()
+            }
+        }
+        return null
+    }
+
+    private fun hasAacTrack(file: File): Boolean {
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(file.absolutePath)
+            var found = false
+            for (i in 0 until ex.trackCount) {
+                val mime = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.equals(MediaFormat.MIMETYPE_AUDIO_AAC, ignoreCase = true)) {
+                    found = true
+                    break
+                }
+            }
+            found
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { ex.release() }
+        }
+    }
+
     private fun encodeMp4(
         outputFile: File,
         width: Int,
@@ -196,19 +256,32 @@ class YouTubeVideoRenderer(private val context: Context) {
         bodyTypeface: Typeface,
         tamilTypeface: Typeface,
         aacVoiceFile: File?,
-        musicPcm: ShortArray,
         durationMs: Long,
         onProgress: (Float) -> Unit
     ) {
-        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 3_500_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        }
+        val safeW = width and 1.inv()
+        val safeH = height and 1.inv()
 
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        encoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val primaryBitrate = 3_000_000
+        try {
+            val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, safeW, safeH).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, primaryBitrate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            encoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (firstErr: Exception) {
+            Log.w(TAG, "Primary AVC configure failed, retrying baseline bitrate: ${firstErr.message}")
+            val fallbackFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, safeW, safeH).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, 1_800_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            }
+            encoder.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         val inputSurface = encoder.createInputSurface()
         encoder.start()
 
@@ -216,80 +289,126 @@ class YouTubeVideoRenderer(private val context: Context) {
         var videoTrackIndex = -1
         var audioTrackIndex = -1
         var muxerStarted = false
+        var encoderOutputFormat: MediaFormat? = null
+        var lastVideoPtsUs = -1L
+        var encodedVideoFrames = 0L
 
         var voiceExtractor: MediaExtractor? = null
         var voiceTrackIdx = -1
-        if (aacVoiceFile != null) {
+        if (aacVoiceFile != null && aacVoiceFile.exists() && aacVoiceFile.length() > 128L) {
             try {
                 val ex = MediaExtractor()
                 ex.setDataSource(aacVoiceFile.absolutePath)
                 for (i in 0 until ex.trackCount) {
                     val f = ex.getTrackFormat(i)
                     val mime = f.getString(MediaFormat.KEY_MIME).orEmpty()
-                    if (mime.startsWith("audio/")) {
+                    if (mime.equals(MediaFormat.MIMETYPE_AUDIO_AAC, ignoreCase = true)) {
                         ex.selectTrack(i)
                         voiceExtractor = ex
                         voiceTrackIdx = i
                         break
                     }
                 }
+                if (voiceExtractor == null) ex.release()
             } catch (e: Exception) {
-                Log.w(TAG, "Skipping voice mux due to extractor error: ${e.message}")
+                Log.w(TAG, "Skipping audio mux due to extractor error: ${e.message}")
             }
         }
 
+        // Render onto one reused software ARGB_8888 bitmap so StaticLayout, gradients, and Tamil fonts
+        // never crash GPU hardware-canvas encoders across Android devices.
+        val frameBitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val frameCanvas = Canvas(frameBitmap)
+        val blitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
         val bufferInfo = MediaCodec.BufferInfo()
-        val frameDurationUs = 1_000_000L / fps
+        val frameDurationUs = (1_000_000L / fps).coerceAtLeast(1L)
+
+        fun ensureMuxerStarted(latestFormat: MediaFormat) {
+            if (muxerStarted) return
+            videoTrackIndex = muxer.addTrack(latestFormat)
+            val ex = voiceExtractor
+            if (ex != null && voiceTrackIdx >= 0) {
+                try {
+                    audioTrackIndex = muxer.addTrack(ex.getTrackFormat(voiceTrackIdx))
+                } catch (audioErr: Exception) {
+                    Log.w(TAG, "Audio track incompatible with muxer, continuing video-only: ${audioErr.message}")
+                    runCatching { ex.release() }
+                    voiceExtractor = null
+                    voiceTrackIdx = -1
+                    audioTrackIndex = -1
+                }
+            }
+            muxer.start()
+            muxerStarted = true
+        }
+
+        fun writeEncodedVideoSample(outBuf: ByteBuffer, info: MediaCodec.BufferInfo) {
+            if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0 || info.size <= 0) return
+            ensureMuxerStarted(encoderOutputFormat ?: encoder.outputFormat)
+            if (videoTrackIndex < 0) return
+            val candidatePts = if (info.presentationTimeUs > lastVideoPtsUs) {
+                info.presentationTimeUs
+            } else {
+                encodedVideoFrames * frameDurationUs
+            }
+            val safePts = maxOf(candidatePts, if (lastVideoPtsUs < 0L) 0L else lastVideoPtsUs + frameDurationUs)
+            lastVideoPtsUs = safePts
+            encodedVideoFrames++
+            info.presentationTimeUs = safePts
+            outBuf.position(info.offset)
+            outBuf.limit(info.offset + info.size)
+            muxer.writeSampleData(videoTrackIndex, outBuf, info)
+        }
 
         try {
             for (frameIdx in 0 until totalFrames) {
                 val progress = frameIdx.toFloat() / totalFrames.coerceAtLeast(1)
                 val timeMs = (progress * durationMs).toLong()
 
-                val canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    inputSurface.lockHardwareCanvas()
-                } else {
+                drawVideoFrame(
+                    canvas = frameCanvas,
+                    width = safeW,
+                    height = safeH,
+                    timeMs = timeMs,
+                    durationMs = durationMs,
+                    progress = progress,
+                    short = short,
+                    format = format,
+                    channelHandle = channelHandle,
+                    bgBitmap = bgBitmap,
+                    slideshowBitmaps = slideshowBitmaps,
+                    brandLogoBitmap = brandLogoBitmap,
+                    displayTypeface = displayTypeface,
+                    bodyTypeface = bodyTypeface,
+                    tamilTypeface = tamilTypeface
+                )
+
+                val surfaceCanvas = try {
                     inputSurface.lockCanvas(null)
+                } catch (_: Exception) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        inputSurface.lockHardwareCanvas()
+                    } else {
+                        throw IllegalStateException("Could not lock encoder surface canvas.")
+                    }
                 }
                 try {
-                    drawVideoFrame(
-                        canvas = canvas,
-                        width = width,
-                        height = height,
-                        timeMs = timeMs,
-                        durationMs = durationMs,
-                        progress = progress,
-                        short = short,
-                        format = format,
-                        channelHandle = channelHandle,
-                        bgBitmap = bgBitmap,
-                        slideshowBitmaps = slideshowBitmaps,
-                        brandLogoBitmap = brandLogoBitmap,
-                        displayTypeface = displayTypeface,
-                        bodyTypeface = bodyTypeface,
-                        tamilTypeface = tamilTypeface
-                    )
+                    surfaceCanvas.drawBitmap(frameBitmap, 0f, 0f, blitPaint)
                 } finally {
-                    inputSurface.unlockCanvasAndPost(canvas)
+                    inputSurface.unlockCanvasAndPost(surfaceCanvas)
                 }
 
-                // Drain encoded video buffers
-                drainEncoder(encoder, bufferInfo, endOfStream = false) { outBuf, info ->
-                    if (!muxerStarted) {
-                        videoTrackIndex = muxer.addTrack(encoder.outputFormat)
-                        if (voiceExtractor != null && voiceTrackIdx >= 0) {
-                            audioTrackIndex = muxer.addTrack(voiceExtractor.getTrackFormat(voiceTrackIdx))
-                        }
-                        muxer.start()
-                        muxerStarted = true
-                    }
-                    if (videoTrackIndex >= 0 && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                        info.presentationTimeUs = frameIdx * frameDurationUs
-                        outBuf.position(info.offset)
-                        outBuf.limit(info.offset + info.size)
-                        muxer.writeSampleData(videoTrackIndex, outBuf, info)
-                    }
-                }
+                drainEncoder(
+                    encoder = encoder,
+                    bufferInfo = bufferInfo,
+                    endOfStream = false,
+                    onFormatChanged = { fmt ->
+                        encoderOutputFormat = fmt
+                        ensureMuxerStarted(fmt)
+                    },
+                    onEncoded = ::writeEncodedVideoSample
+                )
 
                 if (frameIdx % 6 == 0) {
                     onProgress(progress * 0.85f)
@@ -297,64 +416,58 @@ class YouTubeVideoRenderer(private val context: Context) {
             }
 
             encoder.signalEndOfInputStream()
-            drainEncoder(encoder, bufferInfo, endOfStream = true) { outBuf, info ->
-                if (!muxerStarted) {
-                    videoTrackIndex = muxer.addTrack(encoder.outputFormat)
-                    muxer.start()
-                    muxerStarted = true
-                }
-                if (videoTrackIndex >= 0 && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                    outBuf.position(info.offset)
-                    outBuf.limit(info.offset + info.size)
-                    muxer.writeSampleData(videoTrackIndex, outBuf, info)
+            drainEncoder(
+                encoder = encoder,
+                bufferInfo = bufferInfo,
+                endOfStream = true,
+                onFormatChanged = { fmt ->
+                    encoderOutputFormat = fmt
+                    ensureMuxerStarted(fmt)
+                },
+                onEncoded = ::writeEncodedVideoSample
+            )
+
+            // Write AAC audio track samples cleanly with strictly monotonic timestamps
+            val ex = voiceExtractor
+            if (muxerStarted && ex != null && audioTrackIndex >= 0) {
+                try {
+                    val audioBuf = ByteBuffer.allocate(256 * 1024)
+                    val audioInfo = MediaCodec.BufferInfo()
+                    var lastAudioPtsUs = -1L
+                    val maxDurationUs = durationMs * 1000L
+                    while (true) {
+                        val sampleSize = ex.readSampleData(audioBuf, 0)
+                        if (sampleSize < 0) break
+                        val sampleTime = ex.sampleTime
+                        if (sampleTime > maxDurationUs) break
+                        val safeAudioPts = maxOf(sampleTime.coerceAtLeast(0L), lastAudioPtsUs + 1L)
+                        lastAudioPtsUs = safeAudioPts
+                        audioInfo.offset = 0
+                        audioInfo.size = sampleSize
+                        audioInfo.presentationTimeUs = safeAudioPts
+                        audioInfo.flags = ex.sampleFlags
+                        audioBuf.position(0)
+                        audioBuf.limit(sampleSize)
+                        muxer.writeSampleData(audioTrackIndex, audioBuf, audioInfo)
+                        ex.advance()
+                    }
+                } catch (audioWriteErr: Exception) {
+                    Log.w(TAG, "Audio mux interrupted cleanly: ${audioWriteErr.message}")
                 }
             }
 
-            // Write AAC voiceover track samples if present and muxer started
-            if (muxerStarted && voiceExtractor != null && audioTrackIndex >= 0) {
-                val maxAudioSize = 256 * 1024
-                val audioBuf = ByteBuffer.allocate(maxAudioSize)
-                val audioInfo = MediaCodec.BufferInfo()
-                while (true) {
-                    val sampleSize = voiceExtractor.readSampleData(audioBuf, 0)
-                    if (sampleSize < 0) break
-                    val sampleTime = voiceExtractor.sampleTime
-                    if (sampleTime > durationMs * 1000L) break
-                    audioInfo.offset = 0
-                    audioInfo.size = sampleSize
-                    audioInfo.presentationTimeUs = sampleTime.coerceAtLeast(0L)
-                    audioInfo.flags = voiceExtractor.sampleFlags
-                    muxer.writeSampleData(audioTrackIndex, audioBuf, audioInfo)
-                    voiceExtractor.advance()
-                }
-            }
-
-            // Suppress unused warning for optional PCM bed reference when exporting companion audio
-            if (musicPcm.isNotEmpty() && aacVoiceFile == null) {
-                val wavBed = File(outputFile.parentFile, outputFile.nameWithoutExtension + "_music.wav")
-                BackgroundMusicEngine.writeWavFile(wavBed, musicPcm)
+            if (!muxerStarted || encodedVideoFrames == 0L) {
+                throw IllegalStateException("Video encoder produced 0 frames on this device.")
             }
         } finally {
-            try {
-                voiceExtractor?.release()
-            } catch (_: Exception) {
-            }
-            try {
-                encoder.stop()
-            } catch (_: Exception) {
-            }
-            try {
-                encoder.release()
-            } catch (_: Exception) {
-            }
-            try {
-                inputSurface.release()
-            } catch (_: Exception) {
-            }
-            try {
+            frameBitmap.recycle()
+            runCatching { voiceExtractor?.release() }
+            runCatching { encoder.stop() }
+            runCatching { encoder.release() }
+            runCatching { inputSurface.release() }
+            runCatching {
                 if (muxerStarted) muxer.stop()
                 muxer.release()
-            } catch (_: Exception) {
             }
         }
     }
@@ -363,19 +476,24 @@ class YouTubeVideoRenderer(private val context: Context) {
         encoder: MediaCodec,
         bufferInfo: MediaCodec.BufferInfo,
         endOfStream: Boolean,
+        onFormatChanged: (MediaFormat) -> Unit,
         onEncoded: (ByteBuffer, MediaCodec.BufferInfo) -> Unit
     ) {
         val timeoutUs = if (endOfStream) 10_000L else 0L
         var attempts = 0
-        while (attempts < 40) {
+        val maxAttempts = if (endOfStream) 150 else 40
+        while (attempts < maxAttempts) {
             val status = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
             when {
                 status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     if (!endOfStream) break
                     attempts++
                 }
-                status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    onFormatChanged(encoder.outputFormat)
+                }
                 status >= 0 -> {
+                    attempts = 0
                     val outBuf = encoder.getOutputBuffer(status)
                     if (outBuf != null) {
                         onEncoded(outBuf, bufferInfo)
@@ -524,8 +642,8 @@ class YouTubeVideoRenderer(private val context: Context) {
         canvas.restore()
 
         // 4. Active Caption Segment with Animation
-        val seg = short.captions.firstOrNull { timeMs in it.startMs..it.endMs }
-            ?: short.captions.lastOrNull()
+        val seg = short.captions.firstOrNull { it.text.isNotBlank() && timeMs in it.startMs..it.endMs }
+            ?: short.captions.lastOrNull { it.text.isNotBlank() }
         if (seg != null) {
             val segDuration = (seg.endMs - seg.startMs).coerceAtLeast(400L).toFloat()
             val segProgress = ((timeMs - seg.startMs).toFloat() / segDuration).coerceIn(0f, 1f)

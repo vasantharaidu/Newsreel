@@ -562,6 +562,7 @@ class StudioViewModel(
                         _toastMessage.value = "Failed to save project: ${err.localizedMessage}"
                     }
                 }.onFailure { err ->
+                    logAndSyncNonFatal(err, "Generate Short Script")
                     _toastMessage.value = err.localizedMessage ?: "AI script generation failed."
                 }
             } finally {
@@ -657,6 +658,7 @@ class StudioViewModel(
                         _toastMessage.value = "Failed to save Newsline: ${err.localizedMessage}"
                     }
                 }.onFailure { err ->
+                    logAndSyncNonFatal(err, "Generate Newsline Script")
                     _toastMessage.value = err.localizedMessage ?: "Newsline generation failed."
                 }
             } finally {
@@ -1323,6 +1325,7 @@ class StudioViewModel(
                         )
                     }.onFailure { err ->
                         Log.e(TAG, "Export failed for ${format.name}", err)
+                        logAndSyncNonFatal(err, "Export ${format.name}")
                         _toastMessage.value = "Export failed for ${format.ratioLabel}: ${err.localizedMessage}"
                     }
                 }
@@ -1990,6 +1993,17 @@ class StudioViewModel(
             } finally {
                 _isTestingCloneServer.value = false
             }
+        }
+    }
+
+    private fun logAndSyncNonFatal(err: Throwable, action: String) {
+        CrashReporter.recordNonFatal(err, action = action)
+        _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
+        _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
+        viewModelScope.launch {
+            repository.uploadPendingCrashLogs(appContext)
+            _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
+            _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
         }
     }
 
