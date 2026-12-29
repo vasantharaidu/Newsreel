@@ -9,6 +9,8 @@ import com.example.data.AccessApprovalRepository
 import com.example.data.AccessRequest
 import com.example.data.AccessStatus
 import com.example.data.AppReleaseInfo
+import com.example.data.AppUpdateInstallReceiver
+import com.example.data.AppUpdateInstallStatus
 import com.example.data.AppUpdateService
 import com.example.data.AudioRecorderHelper
 import com.example.data.AutoVoiceRouter
@@ -248,6 +250,10 @@ class StudioViewModel(
 
     private val _updateError = MutableStateFlow<String?>(null)
     val updateError: StateFlow<String?> = _updateError.asStateFlow()
+
+    val updateInstallStatus: StateFlow<AppUpdateInstallStatus> = AppUpdateInstallReceiver.status
+
+    private var updateInstallJob: Job? = null
 
     val syncAccountState: StateFlow<SyncAccountState> = syncAccountManager.state
 
@@ -1536,7 +1542,50 @@ class StudioViewModel(
         }
     }
 
+    fun startInAppUpdate(releaseInfo: AppReleaseInfo) {
+        if (updateInstallStatus.value.isBusy) return
+        if (!releaseInfo.hasDirectApk || releaseInfo.apkDownloadUrl.isBlank()) {
+            AppUpdateInstallReceiver.setStatus(
+                AppUpdateInstallStatus.Failed("No direct APK package was found on this release.")
+            )
+            return
+        }
+        if (!AppUpdateService.canRequestPackageInstalls(appContext)) {
+            AppUpdateInstallReceiver.setStatus(AppUpdateInstallStatus.NeedsInstallPermission)
+            return
+        }
+        updateInstallJob?.cancel()
+        updateInstallJob = viewModelScope.launch {
+            val result = appUpdateService.streamAndInstallUpdate(
+                context = appContext,
+                apkUrl = releaseInfo.apkDownloadUrl,
+                expectedSizeBytes = releaseInfo.apkSizeBytes,
+                onStatus = AppUpdateInstallReceiver::setStatus
+            )
+            result.onFailure { err ->
+                if (err !is kotlinx.coroutines.CancellationException) {
+                    logAndSyncNonFatal(err, "In-App Update ${releaseInfo.latestTag}")
+                }
+            }
+        }
+    }
+
+    fun cancelInAppUpdate() {
+        updateInstallJob?.cancel()
+        updateInstallJob = null
+        AppUpdateInstallReceiver.setStatus(AppUpdateInstallStatus.Idle)
+    }
+
+    fun resetUpdateInstallStatus() {
+        AppUpdateInstallReceiver.resetIfNotBusy()
+    }
+
     fun dismissUpdateDialog() {
+        if (updateInstallStatus.value.isBusy) {
+            cancelInAppUpdate()
+        } else {
+            AppUpdateInstallReceiver.resetIfNotBusy()
+        }
         _showUpdateDialog.value = false
     }
 

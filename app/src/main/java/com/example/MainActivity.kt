@@ -272,6 +272,7 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val updateReleaseInfo by viewModel.updateReleaseInfo.collectAsStateWithLifecycle()
     val updateError by viewModel.updateError.collectAsStateWithLifecycle()
+    val updateInstallStatus by viewModel.updateInstallStatus.collectAsStateWithLifecycle()
     val syncAccountState by viewModel.syncAccountState.collectAsStateWithLifecycle()
     val autoCastEnabled by viewModel.autoCastEnabled.collectAsStateWithLifecycle()
     val voiceOverridesBySpeaker by viewModel.voiceOverridesBySpeaker.collectAsStateWithLifecycle()
@@ -597,6 +598,10 @@ private fun StudioMainShell(viewModel: StudioViewModel) {
                 isChecking = isCheckingUpdate,
                 releaseInfo = updateReleaseInfo,
                 errorMessage = updateError,
+                installStatus = updateInstallStatus,
+                onStartUpdate = viewModel::startInAppUpdate,
+                onCancelUpdate = viewModel::cancelInAppUpdate,
+                onClearInstallStatus = viewModel::resetUpdateInstallStatus,
                 onCheckAgain = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
                 onDismiss = viewModel::dismissUpdateDialog,
                 onNotify = viewModel::showToast

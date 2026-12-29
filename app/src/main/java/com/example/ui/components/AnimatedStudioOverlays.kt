@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -54,11 +56,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -80,6 +86,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.data.AppReleaseInfo
+import com.example.data.AppUpdateInstallStatus
+import com.example.data.AppUpdateService
 import com.example.ui.theme.BroadcastRed
 import com.example.ui.theme.CaptionAmber
 import com.example.ui.theme.InkPrimary
@@ -292,11 +300,32 @@ fun InAppUpdateDialog(
     isChecking: Boolean,
     releaseInfo: AppReleaseInfo?,
     errorMessage: String?,
+    installStatus: AppUpdateInstallStatus,
+    onStartUpdate: (AppReleaseInfo) -> Unit,
+    onCancelUpdate: () -> Unit,
+    onClearInstallStatus: () -> Unit,
     onCheckAgain: () -> Unit,
     onDismiss: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // When returning from Settings after enabling "Install unknown apps", clear the prompt cleanly.
+    DisposableEffect(lifecycleOwner, installStatus) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                installStatus is AppUpdateInstallStatus.NeedsInstallPermission &&
+                AppUpdateService.canRequestPackageInstalls(context)
+            ) {
+                onClearInstallStatus()
+                onNotify("Update permission enabled — tap Update App Now.")
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val infinite = rememberInfiniteTransition(label = "update_anim")
     val pulse by infinite.animateFloat(
         initialValue = 0f,
@@ -312,8 +341,14 @@ fun InAppUpdateDialog(
     )
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = {
+            if (!installStatus.isBusy) onDismiss()
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !installStatus.isBusy,
+            dismissOnClickOutside = !installStatus.isBusy
+        )
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
@@ -401,6 +436,11 @@ fun InAppUpdateDialog(
                     Text(
                         text = when {
                             isChecking -> "Checking for Updates…"
+                            installStatus is AppUpdateInstallStatus.Streaming -> "Updating App…"
+                            installStatus is AppUpdateInstallStatus.Committing ||
+                                installStatus is AppUpdateInstallStatus.AwaitingUserConfirmation -> "Opening Installer…"
+                            installStatus is AppUpdateInstallStatus.Success -> "Update Installed!"
+                            installStatus is AppUpdateInstallStatus.NeedsInstallPermission -> "Allow App Updates"
                             errorMessage != null -> "Update Check Unavailable"
                             releaseInfo?.hasUpdate == true -> "New Update Available!"
                             else -> "You're Up to Date"
@@ -500,70 +540,259 @@ fun InAppUpdateDialog(
                         }
 
                         if (releaseInfo.hasUpdate) {
-                            Button(
-                                onClick = {
-                                    val url = releaseInfo.apkDownloadUrl
-                                    if (url.startsWith("https://")) {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                        }.onFailure {
-                                            onNotify("Could not open browser: ${it.localizedMessage}")
+                            when (installStatus) {
+                                is AppUpdateInstallStatus.Streaming -> {
+                                    val downloadedMb = installStatus.bytesDownloaded / (1024.0 * 1024.0)
+                                    val totalMb = installStatus.totalBytes / (1024.0 * 1024.0)
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        if (installStatus.percent in 0..100 && installStatus.totalBytes > 0L) {
+                                            LinearProgressIndicator(
+                                                progress = { installStatus.percent / 100f },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(8.dp)
+                                                    .clip(RoundedCornerShape(999.dp)),
+                                                color = StudioGreen,
+                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                            )
+                                            Text(
+                                                text = "Streaming directly: ${String.format("%.1f", downloadedMb)} / ${String.format("%.1f", totalMb)} MB (${installStatus.percent}%)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = StudioGreen,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(8.dp)
+                                                    .clip(RoundedCornerShape(999.dp)),
+                                                color = StudioGreen,
+                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                            )
+                                            Text(
+                                                text = "Streaming directly: ${String.format("%.1f", downloadedMb)} MB…",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = StudioGreen,
+                                                textAlign = TextAlign.Center
+                                            )
                                         }
-                                    } else {
-                                        onNotify("Invalid update link blocked.")
+                                        Text(
+                                            text = "No APK file is saved to your Downloads or Files.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = InkSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        OutlinedButton(
+                                            onClick = onCancelUpdate,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("cancel_update_button")
+                                        ) {
+                                            Text("Cancel Update")
+                                        }
                                     }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = StudioGreen, contentColor = Color(0xFF061009)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("download_update_button")
-                            ) {
-                                Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Download & Install Update")
+                                }
+
+                                is AppUpdateInstallStatus.Committing,
+                                is AppUpdateInstallStatus.AwaitingUserConfirmation -> {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp)
+                                                .clip(RoundedCornerShape(999.dp)),
+                                            color = VoiceCyan,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                        )
+                                        Text(
+                                            text = "Tap Update when Android asks for confirmation.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = InkSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+
+                                is AppUpdateInstallStatus.NeedsInstallPermission -> {
+                                    Surface(
+                                        color = CaptionAmber.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Allow NewsReel Studio to install updates once so updates apply directly without saving APK files.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = InkPrimary,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                runCatching {
+                                                    val intent = Intent(
+                                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                                        Uri.parse("package:${context.packageName}")
+                                                    )
+                                                    context.startActivity(intent)
+                                                }.onFailure {
+                                                    onNotify("Open Settings > Install unknown apps for NewsReel Studio.")
+                                                }
+                                            } else {
+                                                onStartUpdate(releaseInfo)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = CaptionAmber, contentColor = Color(0xFF141006)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("grant_update_permission_button")
+                                    ) {
+                                        Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Allow App Updates")
+                                    }
+                                }
+
+                                is AppUpdateInstallStatus.Success -> {
+                                    Surface(
+                                        color = StudioGreen.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "NewsReel Studio updated successfully!",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = StudioGreen,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                }
+
+                                is AppUpdateInstallStatus.Failed -> {
+                                    Surface(
+                                        color = BroadcastRed.copy(alpha = 0.15f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = installStatus.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = InkPrimary,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                    if (releaseInfo.hasDirectApk) {
+                                        Button(
+                                            onClick = { onStartUpdate(releaseInfo) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = StudioGreen, contentColor = Color(0xFF061009)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(50.dp)
+                                                .testTag("download_update_button")
+                                        ) {
+                                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Retry Update")
+                                        }
+                                    }
+                                }
+
+                                AppUpdateInstallStatus.Idle -> {
+                                    if (releaseInfo.hasDirectApk) {
+                                        Button(
+                                            onClick = { onStartUpdate(releaseInfo) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = StudioGreen, contentColor = Color(0xFF061009)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(50.dp)
+                                                .testTag("download_update_button")
+                                        ) {
+                                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Update App Now")
+                                        }
+                                        Text(
+                                            text = "Updates directly inside Android — no APK saved in Files.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = InkSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "No direct app update package is attached to this release yet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = CaptionAmber,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (releaseInfo.releasePageUrl.startsWith("https://")) {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releaseInfo.releasePageUrl)))
+                        if (!installStatus.isBusy) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (releaseInfo.releasePageUrl.startsWith("https://")) {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releaseInfo.releasePageUrl)))
+                                            }
                                         }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Releases")
-                            }
-                            OutlinedButton(
-                                onClick = onCheckAgain,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("check_update_again_button")
-                            ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Recheck")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Releases")
+                                }
+                                OutlinedButton(
+                                    onClick = onCheckAgain,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("check_update_again_button")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Recheck")
+                                }
                             }
                         }
                     }
 
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("update_dialog_dismiss_button")
-                    ) {
-                        Text(if (releaseInfo?.hasUpdate == true) "Later" else "Close", color = InkSecondary)
+                    if (installStatus !is AppUpdateInstallStatus.Streaming) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("update_dialog_dismiss_button")
+                        ) {
+                            Text(
+                                when {
+                                    installStatus.isBusy -> "Cancel"
+                                    releaseInfo?.hasUpdate == true -> "Later"
+                                    else -> "Close"
+                                },
+                                color = InkSecondary
+                            )
+                        }
                     }
                 }
             }
