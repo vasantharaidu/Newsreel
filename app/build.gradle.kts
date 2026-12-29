@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.newsreelshorts.kvtmrb"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val envVersionCode = providers.environmentVariable("BUILD_VERSION_CODE")
+      .orNull?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+    val envVersionName = providers.environmentVariable("BUILD_VERSION_NAME")
+      .orNull?.trim()?.takeIf { it.isNotEmpty() }
+    versionCode = envVersionCode ?: 1
+    versionName = envVersionName ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

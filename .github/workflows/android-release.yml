@@ -105,6 +105,7 @@ jobs:
           else
             echo "::warning::FIREBASE_APPCHECK_DEBUG_TOKEN secret is not set. Gemini AI requests on standalone debug APKs will fail with 'Firebase App Check token is invalid' unless you register a debug token in Firebase Console and save it as this secret."
           fi
+          echo "Building NewsReel Studio v${BUILD_VERSION_NAME} (versionCode=${BUILD_VERSION_CODE})"
           if [ -f "./gradlew" ]; then
             ./gradlew :app:assembleDebug --no-daemon
           else
