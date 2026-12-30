@@ -28,6 +28,42 @@ class NewsFeedRepository(
 ) {
     private val sources = listOf(
         FeedSource(
+            name = "The Hindu National",
+            url = "https://www.thehindu.com/news/national/feeder/default.rss",
+            language = NewsLanguage.ENGLISH,
+            defaultCategory = "Trending"
+        ),
+        FeedSource(
+            name = "The Hindu Tamil Nadu",
+            url = "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss",
+            language = NewsLanguage.ENGLISH,
+            defaultCategory = "Politics"
+        ),
+        FeedSource(
+            name = "Indian Express",
+            url = "https://indianexpress.com/feed/",
+            language = NewsLanguage.ENGLISH,
+            defaultCategory = "Trending"
+        ),
+        FeedSource(
+            name = "Sun News Tamil",
+            url = "https://news.google.com/rss/search?q=Sun+News+Tamil&hl=ta&gl=IN&ceid=IN:ta",
+            language = NewsLanguage.TAMIL,
+            defaultCategory = "Trending"
+        ),
+        FeedSource(
+            name = "Dinakaran Tamil",
+            url = "https://news.google.com/rss/search?q=Dinakaran+Tamil+news&hl=ta&gl=IN&ceid=IN:ta",
+            language = NewsLanguage.TAMIL,
+            defaultCategory = "Politics"
+        ),
+        FeedSource(
+            name = "Dinamalar Tamil",
+            url = "https://news.google.com/rss/search?q=Dinamalar+Tamil+news&hl=ta&gl=IN&ceid=IN:ta",
+            language = NewsLanguage.TAMIL,
+            defaultCategory = "Tamil Nadu"
+        ),
+        FeedSource(
             name = "BBC Tamil",
             url = "https://feeds.bbci.co.uk/tamil/rss.xml",
             language = NewsLanguage.TAMIL,
@@ -37,37 +73,19 @@ class NewsFeedRepository(
             name = "OneIndia Tamil",
             url = "https://tamil.oneindia.com/rss/feeds/tamil-news-fb.xml",
             language = NewsLanguage.TAMIL,
-            defaultCategory = "Tamil Nadu"
+            defaultCategory = "Movies"
         ),
         FeedSource(
-            name = "Google News Tamil",
-            url = "https://news.google.com/rss?hl=ta&gl=IN&ceid=IN:ta",
-            language = NewsLanguage.TAMIL,
-            defaultCategory = "Breaking"
-        ),
-        FeedSource(
-            name = "BBC World",
+            name = "BBC World (International)",
             url = "https://feeds.bbci.co.uk/news/world/rss.xml",
             language = NewsLanguage.ENGLISH,
             defaultCategory = "World"
         ),
         FeedSource(
-            name = "The Hindu National",
-            url = "https://www.thehindu.com/news/national/feeder/default.rss",
+            name = "BBC Entertainment",
+            url = "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
             language = NewsLanguage.ENGLISH,
-            defaultCategory = "India"
-        ),
-        FeedSource(
-            name = "The Hindu Tamil Nadu",
-            url = "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss",
-            language = NewsLanguage.ENGLISH,
-            defaultCategory = "Tamil Nadu"
-        ),
-        FeedSource(
-            name = "The Hindu Sci-Tech",
-            url = "https://www.thehindu.com/sci-tech/science/feeder/default.rss",
-            language = NewsLanguage.ENGLISH,
-            defaultCategory = "Science & Edu"
+            defaultCategory = "Movies"
         ),
         FeedSource(
             name = "The Hindu Business",
@@ -82,26 +100,42 @@ class NewsFeedRepository(
             defaultCategory = "Tech & AI"
         ),
         FeedSource(
-            name = "BBC Entertainment",
-            url = "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+            name = "Viral & Funny Events",
+            url = "https://news.google.com/rss/search?q=viral+funny+news+india&hl=en-IN&gl=IN&ceid=IN:en",
             language = NewsLanguage.ENGLISH,
-            defaultCategory = "Cinema"
+            defaultCategory = "Funny Events"
         )
     )
 
     suspend fun fetchLiveNews(
         filterLanguage: NewsLanguage,
-        categoryFilter: NewsCategoryFilter = NewsCategoryFilter.ALL
+        categoryFilter: NewsCategoryFilter = NewsCategoryFilter.ALL,
+        sourceFilter: NewsSourceFilter = NewsSourceFilter.ALL
     ): Result<List<NewsArticle>> =
         withContext(Dispatchers.IO) {
             try {
-                val activeSources = when (filterLanguage) {
+                val langFiltered = when (filterLanguage) {
                     NewsLanguage.TAMIL -> sources.filter { it.language == NewsLanguage.TAMIL }
                     NewsLanguage.ENGLISH -> sources.filter { it.language == NewsLanguage.ENGLISH }
                     NewsLanguage.BILINGUAL -> sources
-                }.let { list ->
-                    if (categoryFilter == NewsCategoryFilter.ALL) list
-                    else list.filter { it.defaultCategory.equals(categoryFilter.label, ignoreCase = true) }.ifEmpty { list }
+                }
+                val sourceFiltered = when (sourceFilter) {
+                    NewsSourceFilter.ALL -> langFiltered
+                    NewsSourceFilter.THE_HINDU -> sources.filter { it.name.contains("The Hindu", true) }
+                    NewsSourceFilter.INDIAN_EXPRESS -> sources.filter { it.name.contains("Indian Express", true) }
+                    NewsSourceFilter.SUN_NEWS -> sources.filter { it.name.contains("Sun News", true) }
+                    NewsSourceFilter.DINAKARAN -> sources.filter { it.name.contains("Dinakaran", true) }
+                    NewsSourceFilter.DINAMALAR -> sources.filter { it.name.contains("Dinamalar", true) }
+                    NewsSourceFilter.INTERNATIONAL -> sources.filter {
+                        it.name.contains("BBC World", true) || it.name.contains("International", true) || it.name.contains("Entertainment", true)
+                    }
+                }.ifEmpty { langFiltered }
+
+                val activeSources = if (categoryFilter == NewsCategoryFilter.ALL) {
+                    sourceFiltered
+                } else {
+                    sourceFiltered.filter { it.defaultCategory.equals(categoryFilter.label, ignoreCase = true) }
+                        .ifEmpty { sourceFiltered }
                 }
 
                 val articles = mutableListOf<NewsArticle>()
@@ -131,7 +165,7 @@ class NewsFeedRepository(
                     }
                 }
 
-                // For specialized categories (Politics, History & Facts, Social Issues, etc.), supplement with live Google News topic RSS
+                // For specialized categories (Politics, Funny Events, Movies, etc.), supplement with live Google News topic RSS
                 if (categoryFilter != NewsCategoryFilter.ALL && articles.none {
                         it.category.equals(categoryFilter.label, ignoreCase = true)
                     }

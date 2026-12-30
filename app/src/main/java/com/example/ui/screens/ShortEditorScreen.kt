@@ -101,6 +101,7 @@ import com.example.data.CaptionPosition
 import com.example.data.CaptionSegment
 import com.example.data.ColorFilterPreset
 import com.example.data.MusicTrack
+import com.example.data.NewsLanguage
 import com.example.data.NewsTemplate
 import com.example.data.PresentationSlide
 import com.example.data.ProjectWorkspaceData
@@ -116,6 +117,7 @@ import com.example.data.VideoLayoutStyle
 import com.example.data.YouTubeFormat
 import com.example.ui.components.EightPartScriptEditorSection
 import com.example.ui.components.ImportedVideoSection
+import com.example.ui.components.InlinePhotoFitStrip
 import com.example.ui.components.PresentationSlidesSection
 import com.example.ui.components.ProTimelineEditor
 import com.example.ui.components.StoryboardDirectorSection
@@ -125,6 +127,7 @@ import com.example.ui.components.presetDrawableRes
 import com.example.ui.theme.CaptionAmber
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioViolet
 import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.scriptFontFamilyFor
 import kotlinx.coroutines.delay
@@ -178,24 +181,35 @@ fun ShortEditorScreen(
     onRemoveSlideshowImage: (String, VideoEditConfig, String) -> Unit,
     onApplyBrandKit: (String, VideoEditConfig) -> Unit,
     onOpenVoiceStudio: () -> Unit,
-    onOpenExportHub: () -> Unit
+    onOpenExportHub: () -> Unit,
+    initialEditorTab: Int? = null,
+    externalFormat: YouTubeFormat? = null,
+    onExternalFormatChange: (YouTubeFormat) -> Unit = {},
+    isRewritingScript: Boolean = false,
+    onAiRewriteScript: (ShortProject, NewsLanguage) -> Unit = { _, _ -> },
+    onAutoCutGaps: (String) -> Unit = {}
 ) {
     if (activeShort == null) {
         StudioEmptyState(
             icon = Icons.Filled.ViewQuilt,
             title = "Select or generate a video",
-            subtitle = "Pick any news story on the Discover tab to open the unified video editor.",
+            subtitle = "Pick any news story on the News tab to open the studio editor.",
             modifier = Modifier.fillMaxSize()
         )
         return
     }
 
-    var previewFormat by remember(activeShort.id) {
-        mutableStateOf(if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16)
+    var previewFormat by remember(activeShort.id, externalFormat) {
+        mutableStateOf(
+            externalFormat ?: if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16
+        )
     }
     var isPlaying by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0.0f) }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialEditorTab ?: 1) }
+    LaunchedEffect(initialEditorTab) {
+        if (initialEditorTab != null) selectedTab = initialEditorTab
+    }
     var scenesSubSection by rememberSaveable { mutableIntStateOf(0) }
     var showAdvancedLook by remember { mutableStateOf(false) }
     var showEightPartEditor by remember { mutableStateOf(false) }
@@ -221,13 +235,14 @@ fun ShortEditorScreen(
         }
     }
 
-    var hook by remember(activeShort.id) { mutableStateOf(activeShort.hook) }
-    var scriptBody by remember(activeShort.id) { mutableStateOf(activeShort.scriptBody) }
-    var cta by remember(activeShort.id) { mutableStateOf(activeShort.cta) }
-    var youtubeTitle by remember(activeShort.id) { mutableStateOf(activeShort.youtubeTitle) }
-    var thumbnailHook by remember(activeShort.id) { mutableStateOf(activeShort.thumbnailHook) }
-    var preset by remember(activeShort.id) { mutableStateOf(activeShort.presetEnum) }
-    var captions by remember(activeShort.id) { mutableStateOf(activeShort.captions) }
+    var hook by remember(activeShort.id, activeShort.hook) { mutableStateOf(activeShort.hook) }
+    var scriptBody by remember(activeShort.id, activeShort.scriptBody) { mutableStateOf(activeShort.scriptBody) }
+    var cta by remember(activeShort.id, activeShort.cta) { mutableStateOf(activeShort.cta) }
+    var youtubeTitle by remember(activeShort.id, activeShort.youtubeTitle) { mutableStateOf(activeShort.youtubeTitle) }
+    var thumbnailHook by remember(activeShort.id, activeShort.thumbnailHook) { mutableStateOf(activeShort.thumbnailHook) }
+    var preset by remember(activeShort.id, activeShort.backgroundPreset) { mutableStateOf(activeShort.presetEnum) }
+    var captions by remember(activeShort.id, activeShort.captions) { mutableStateOf(activeShort.captions) }
+    var scriptLanguage by remember(activeShort.id, activeShort.language) { mutableStateOf(activeShort.languageEnum) }
 
     var undoStack by remember(activeShort.id) { mutableStateOf<List<EditorSnapshot>>(emptyList()) }
     var redoStack by remember(activeShort.id) { mutableStateOf<List<EditorSnapshot>>(emptyList()) }
@@ -440,7 +455,10 @@ fun ShortEditorScreen(
                 YouTubeFormat.entries.forEach { fmt ->
                     FilterChip(
                         selected = previewFormat == fmt,
-                        onClick = { previewFormat = fmt },
+                        onClick = {
+                            previewFormat = fmt
+                            onExternalFormatChange(fmt)
+                        },
                         label = { Text("${fmt.ratioLabel} ${fmt.displayName.substringAfter(" ")}") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondary,
@@ -452,7 +470,7 @@ fun ShortEditorScreen(
             }
         }
 
-        // Live Video Preview
+        // Live Video Preview Monitor (full-bleed rectangular canvas + Add Full Photo button)
         item {
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -465,6 +483,9 @@ fun ShortEditorScreen(
                     isPlaying = isPlaying,
                     previewProgress = progress,
                     workspace = workspace,
+                    onPickPhoto = {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
                     modifier = if (previewFormat == YouTubeFormat.LANDSCAPE_16_9) {
                         Modifier.fillMaxWidth()
                     } else {
@@ -474,6 +495,19 @@ fun ShortEditorScreen(
                     }
                 )
             }
+        }
+
+        // Inline Photo Fit & Frame Strip directly below preview monitor
+        item {
+            InlinePhotoFitStrip(
+                editConfig = editConfig,
+                onUpdateConfig = { next, immediate ->
+                    applyConfig(next, recordUndo = immediate, immediateSync = immediate)
+                },
+                onPickFullPhoto = {
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+            )
         }
 
         // Playback Bar + Next Step Actions
@@ -531,7 +565,7 @@ fun ShortEditorScreen(
                     ) {
                         Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (activeShort.localVoiceoverReady) "Voice Ready" else "2. Add Voice")
+                        Text(if (activeShort.localVoiceoverReady) "Voice Ready" else "Add AI Voice")
                     }
                     Button(
                         onClick = onOpenExportHub,
@@ -543,10 +577,48 @@ fun ShortEditorScreen(
                     ) {
                         Icon(Icons.Filled.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("3. Export Video")
+                        Text("Export / YouTube")
                     }
                 }
             }
+        }
+
+        // 4-Track Touch-Scrubbable Timeline right below Preview & Controls
+        item {
+            ProTimelineEditor(
+                short = previewShort,
+                progress = progress,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                zoomScale = timelineZoom,
+                onUndo = ::performUndo,
+                onRedo = ::performRedo,
+                onZoomChange = { timelineZoom = it },
+                onSplitAtPlayhead = ::splitCaptionAtPlayhead,
+                onDuplicateLastBeat = ::duplicateLastCaption,
+                onDeleteBeat = { idx ->
+                    if (captions.size > 1 && idx in captions.indices) {
+                        applyCaptions(captions.toMutableList().also { it.removeAt(idx) })
+                    }
+                },
+                onToggleVoiceMute = { applyConfig(editConfig.copy(voiceMuted = !editConfig.voiceMuted)) },
+                onToggleMusicMute = { applyConfig(editConfig.copy(musicMuted = !editConfig.musicMuted)) },
+                onSeek = {
+                    isPlaying = false
+                    progress = it
+                },
+                onAutoCut = { onAutoCutGaps(activeShort.id) },
+                onToggleDenoise = {
+                    val next = !(editConfig.highPassEnabled && editConfig.noiseGateLevel > 0.05)
+                    applyConfig(
+                        editConfig.copy(
+                            highPassEnabled = next,
+                            presenceBoostEnabled = next,
+                            noiseGateLevel = if (next) 0.2 else 0.0
+                        )
+                    )
+                }
+            )
         }
 
         // Source & Length Summary Pill
@@ -930,7 +1002,60 @@ fun ShortEditorScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Story Script & YouTube Title", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("AI Story & Screenplay Writer", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                            Button(
+                                onClick = {
+                                    val draftShort = previewShort.copy(
+                                        hook = hook,
+                                        scriptBody = scriptBody,
+                                        cta = cta,
+                                        youtubeTitle = youtubeTitle
+                                    )
+                                    onAiRewriteScript(draftShort, scriptLanguage)
+                                },
+                                enabled = !isRewritingScript,
+                                colors = ButtonDefaults.buttonColors(containerColor = StudioViolet, contentColor = InkPrimary),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("ai_rewrite_hook_boost_button")
+                            ) {
+                                if (isRewritingScript) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = InkPrimary, strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Rewriting…")
+                                } else {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("AI Rewrite & Hook Boost", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        // Tamil / English / Tanglish Language Selector
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val langLabels = mapOf(
+                                NewsLanguage.TAMIL to "Tamil (தமிழ்)",
+                                NewsLanguage.ENGLISH to "English",
+                                NewsLanguage.BILINGUAL to "Tanglish (TA+EN)"
+                            )
+                            NewsLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = scriptLanguage == lang,
+                                    onClick = { scriptLanguage = lang },
+                                    label = { Text(langLabels[lang] ?: lang.label) },
+                                    modifier = Modifier.testTag("script_lang_${lang.name.lowercase()}")
+                                )
+                            }
+                        }
+
                         OutlinedTextField(
                             value = youtubeTitle,
                             onValueChange = { youtubeTitle = it },
@@ -948,23 +1073,23 @@ fun ShortEditorScreen(
                         OutlinedTextField(
                             value = hook,
                             onValueChange = { hook = it },
-                            label = { Text("Opening Hook (First 3 Seconds)") },
-                            modifier = Modifier.fillMaxWidth()
+                            label = { Text("Viral Hook (0–3s)") },
+                            modifier = Modifier.fillMaxWidth().testTag("script_viral_hook_input")
                         )
                         OutlinedTextField(
                             value = scriptBody,
                             onValueChange = { scriptBody = it },
-                            label = { Text("Narration Script (Tamil / English)") },
-                            minLines = 3,
-                            maxLines = 7,
+                            label = { Text("Main Story / Screenplay (${scriptLanguage.shortLabel})") },
+                            minLines = 4,
+                            maxLines = 8,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = scriptFontFamilyFor(scriptBody)),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("script_main_body_input")
                         )
                         OutlinedTextField(
                             value = cta,
                             onValueChange = { cta = it },
-                            label = { Text("Closing Call to Action") },
-                            modifier = Modifier.fillMaxWidth()
+                            label = { Text("Subscribe CTA & Outro") },
+                            modifier = Modifier.fillMaxWidth().testTag("script_subscribe_cta_input")
                         )
 
                         Row(

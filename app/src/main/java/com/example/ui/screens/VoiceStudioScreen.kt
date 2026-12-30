@@ -67,6 +67,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import com.example.data.AutoVoiceRouter
 import com.example.data.BroadcastMixConfig
 import com.example.data.BroadcastMixResult
@@ -75,9 +82,12 @@ import com.example.data.CloneServerConfig
 import com.example.data.ComedySkitPack
 import com.example.data.EngineAvailabilityStatus
 import com.example.data.MatchedVoiceSignature
+import com.example.data.MusicTrack
 import com.example.data.NeuralVoiceOption
 import com.example.data.ShortProject
 import com.example.data.StitchedAudioResult
+import com.example.data.VideoEditConfig
+import com.example.data.VoiceChangerPreset
 import com.example.ui.components.AutoVoiceCastPanel
 import com.example.ui.components.MyVoiceMatcherCard
 import com.example.ui.components.StudioEmptyState
@@ -87,6 +97,7 @@ import com.example.ui.theme.BroadcastRed
 import com.example.ui.theme.CaptionAmber
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.StudioGreen
+import com.example.ui.theme.StudioViolet
 import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.scriptFontFamilyFor
 import java.util.Locale
@@ -158,13 +169,22 @@ fun VoiceStudioScreen(
     onPreviewShortVoice: (ShortProject) -> Unit,
     isRegeneratingLineIdx: Int? = null,
     onRegenerateSentenceLine: (ShortProject, Int, String, Float, Int) -> Unit = { _, _, _, _, _ -> },
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    sarvamKeyConfigured: Boolean = false,
+    sarvamUserKey: String = "",
+    onSaveSarvamKey: (String) -> Unit = {},
+    onGenerateSarvamVoice: (ShortProject, String, Float, Float) -> Unit = { s, _, p, r -> onGenerateFreeVoiceover(s, p, r) },
+    onShareVoiceWav: (ShortProject) -> Unit = {},
+    onUpdateEditConfig: (String, VideoEditConfig) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var voiceModeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = AI Voice, 1 = Record Mic, 2 = Clone & File
     var freePitch by remember { mutableFloatStateOf(0.98f) }
     var freeRate by remember { mutableFloatStateOf(0.96f) }
     var selectedPresetLabel by remember { mutableStateOf("News Anchor") }
+    var selectedSarvamSpeaker by rememberSaveable { mutableStateOf("abhilash") }
+    var showSarvamKeyDialog by remember { mutableStateOf(false) }
+    var sarvamKeyDraft by remember(sarvamUserKey) { mutableStateOf(sarvamUserKey) }
     var showMultiSpeakerCast by remember { mutableStateOf(false) }
     var showSentenceFixer by remember { mutableStateOf(false) }
 
@@ -261,13 +281,23 @@ fun VoiceStudioScreen(
                                 )
                             }
                         }
-                        OutlinedButton(
-                            onClick = { onPreviewShortVoice(activeShort) },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("play_ready_voiceover_button")
-                        ) {
-                            Icon(Icons.Filled.VolumeUp, contentDescription = "Play voiceover")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = { onPreviewShortVoice(activeShort) },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("play_ready_voiceover_button")
+                            ) {
+                                Icon(Icons.Filled.VolumeUp, contentDescription = "Play voiceover")
+                            }
+                            OutlinedButton(
+                                onClick = { onShareVoiceWav(activeShort) },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("export_voice_wav_button")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Export or share WAV", tint = VoiceCyan)
+                            }
                         }
                     }
                 }
@@ -314,44 +344,145 @@ fun VoiceStudioScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, tint = StudioGreen)
-                                Text(
-                                    text = "Instant ${activeShort.languageEnum.label} Voice",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = InkPrimary
-                                )
+                                Column {
+                                    Text(
+                                        text = "Sarvam AI bulbul:v4-flash",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = InkPrimary
+                                    )
+                                    Text(
+                                        text = "${activeShort.languageEnum.label} • 48kHz Studio Voice",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VoiceCyan
+                                    )
+                                }
                             }
-                            Surface(
-                                color = StudioGreen.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(99.dp)
+                            OutlinedButton(
+                                onClick = { showSarvamKeyDialog = true },
+                                modifier = Modifier.height(48.dp).testTag("sarvam_key_button")
                             ) {
-                                Text(
-                                    text = "OFFLINE • FREE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = StudioGreen,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                Icon(Icons.Filled.Key, contentDescription = null, tint = if (sarvamKeyConfigured) StudioGreen else CaptionAmber, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (sarvamKeyConfigured) "Key Set" else "API Key", style = MaterialTheme.typography.labelSmall)
                             }
                         }
 
+                        // Sarvam Speakers + Category Auto-Anchor Routing
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            FREE_VOICE_PRESETS.forEach { preset ->
+                            val sarvamSpeakers = listOf(
+                                "abhilash" to "Abhilash (News)",
+                                "meera" to "Meera (Cinema)",
+                                "karun" to "Karun (Comedy)",
+                                "anushka" to "Anushka (Anchor)",
+                                "manisha" to "Manisha (Explain)"
+                            )
+                            sarvamSpeakers.forEach { (id, label) ->
                                 FilterChip(
-                                    selected = selectedPresetLabel == preset.label,
-                                    onClick = {
-                                        selectedPresetLabel = preset.label
-                                        freePitch = preset.pitch
-                                        freeRate = preset.rate
-                                    },
-                                    label = { Text(preset.label) }
+                                    selected = selectedSarvamSpeaker == id,
+                                    onClick = { selectedSarvamSpeaker = id },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("sarvam_speaker_$id")
                                 )
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val catLower = activeShort.category.lowercase(Locale.US)
+                                when {
+                                    "movie" in catLower || "cinema" in catLower -> {
+                                        selectedSarvamSpeaker = "meera"
+                                        freeRate = 1.12f
+                                        freePitch = 1.05f
+                                    }
+                                    "funny" in catLower || "comedy" in catLower -> {
+                                        selectedSarvamSpeaker = "karun"
+                                        freeRate = 1.15f
+                                        freePitch = 1.10f
+                                    }
+                                    else -> {
+                                        selectedSarvamSpeaker = "abhilash"
+                                        freeRate = 1.05f
+                                        freePitch = 0.96f
+                                    }
+                                }
+                                onNotify("Auto-routed ${activeShort.category} anchor: $selectedSarvamSpeaker")
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("auto_route_anchor_button")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = StudioViolet, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Auto-Select Category Anchor (${activeShort.category})")
+                        }
+
+                        // Voice Changer Presets
+                        Text("Voice Changer", style = MaterialTheme.typography.labelLarge, color = CaptionAmber)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VoiceChangerPreset.entries.forEach { preset ->
+                                val selected = activeShort.editConfig.voiceChangerEnum == preset
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        freePitch = preset.pitchShift
+                                        freeRate = preset.speedFactor
+                                        onUpdateEditConfig(activeShort.id, activeShort.editConfig.copy(voiceChangerPreset = preset.name))
+                                    },
+                                    label = { Text(preset.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = StudioViolet,
+                                        selectedLabelColor = InkPrimary
+                                    ),
+                                    modifier = Modifier.testTag("voice_changer_${preset.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        // AI Voice Denoise & Auto-Ducking Toggles
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("AI Voice Denoise", style = MaterialTheme.typography.bodyMedium, color = InkPrimary, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = activeShort.editConfig.highPassEnabled && activeShort.editConfig.noiseGateLevel > 0.05,
+                                onCheckedChange = { enabled ->
+                                    onUpdateEditConfig(
+                                        activeShort.id,
+                                        activeShort.editConfig.copy(
+                                            highPassEnabled = enabled,
+                                            presenceBoostEnabled = enabled,
+                                            noiseGateLevel = if (enabled) 0.2 else 0.0
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.testTag("audio_denoise_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Auto-Ducking BGM (20% / -14 dB)", style = MaterialTheme.typography.bodyMedium, color = InkPrimary, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = activeShort.editConfig.autoDuckMusic,
+                                onCheckedChange = { enabled ->
+                                    onUpdateEditConfig(activeShort.id, activeShort.editConfig.copy(autoDuckMusic = enabled))
+                                },
+                                modifier = Modifier.testTag("audio_autoduck_switch")
+                            )
                         }
 
                         Text(
@@ -381,7 +512,7 @@ fun VoiceStudioScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { onGenerateFreeVoiceover(activeShort, freePitch, freeRate) },
+                                onClick = { onGenerateSarvamVoice(activeShort, selectedSarvamSpeaker, freePitch, freeRate) },
                                 enabled = !isGeneratingFreeTts,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = StudioGreen,
@@ -403,7 +534,7 @@ fun VoiceStudioScreen(
                                 } else {
                                     Icon(Icons.Filled.GraphicEq, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Generate Voiceover")
+                                    Text("Generate AI Voiceover")
                                 }
                             }
 
@@ -414,6 +545,65 @@ fun VoiceStudioScreen(
                                     .testTag("preview_free_tts_button")
                             ) {
                                 Icon(Icons.Filled.VolumeUp, contentDescription = "Preview voiceover")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 100% Copyright-Free Music Library
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VoiceCyan)
+                                Text("Copyright-Free Music Library", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                            }
+                            Surface(color = StudioGreen.copy(alpha = 0.18f), shape = RoundedCornerShape(99.dp)) {
+                                Text("100% SAFE", style = MaterialTheme.typography.labelSmall, color = StudioGreen, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                        }
+                        MusicTrack.entries.forEach { track ->
+                            val isSelected = activeShort.editConfig.musicEnum == track
+                            Surface(
+                                color = if (isSelected) VoiceCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onUpdateEditConfig(activeShort.id, activeShort.editConfig.copy(musicTrack = track.name))
+                                        onNotify("Added ${track.label} to BGM timeline")
+                                    }
+                                    .testTag("bgm_track_${track.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(track.label, style = MaterialTheme.typography.titleSmall, color = InkPrimary)
+                                        Text(track.mood, style = MaterialTheme.typography.labelSmall, color = if (track == MusicTrack.NONE) Color.Gray else StudioGreen)
+                                    }
+                                    Text(
+                                        text = if (isSelected) "Active" else "+ Add",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) VoiceCyan else CaptionAmber,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -753,5 +943,43 @@ fun VoiceStudioScreen(
                 )
             }
         }
+    }
+
+    if (showSarvamKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showSarvamKeyDialog = false },
+            title = { Text("Sarvam AI TTS Key (bulbul:v4-flash)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter your Sarvam AI API subscription key for expressive 48kHz Tamil & Indian English narration. Stored locally on device only. Without a key, Gemini TTS / On-Device TTS runs automatically.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = sarvamKeyDraft,
+                        onValueChange = { sarvamKeyDraft = it },
+                        label = { Text("api-subscription-key") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("sarvam_key_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveSarvamKey(sarvamKeyDraft)
+                        showSarvamKeyDialog = false
+                    },
+                    modifier = Modifier.testTag("save_sarvam_key_button")
+                ) {
+                    Text("Save Key")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSarvamKeyDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

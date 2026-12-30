@@ -253,6 +253,36 @@ class StudioWorkspaceStore(private val context: Context) {
         }
     }
 
+    fun loadAutoPilotConfig(): AutoPilotScheduleConfig {
+        val f = globalFile()
+        if (!f.exists()) return AutoPilotScheduleConfig()
+        return runCatching {
+            val o = JSONObject(f.readText()).optJSONObject("autoPilot") ?: return AutoPilotScheduleConfig()
+            AutoPilotScheduleConfig(
+                enabled = o.optBoolean("enabled", false),
+                frequency = o.optString("frequency", "Daily"),
+                timeLabel = o.optString("timeLabel", "07:30 AM IST"),
+                categoryLabel = o.optString("categoryLabel", "Trending"),
+                languageName = o.optString("languageName", "BILINGUAL")
+            )
+        }.getOrElse { AutoPilotScheduleConfig() }
+    }
+
+    fun saveAutoPilotConfig(config: AutoPilotScheduleConfig) {
+        updateGlobalJson { root ->
+            root.put(
+                "autoPilot",
+                JSONObject().apply {
+                    put("enabled", config.enabled)
+                    put("frequency", config.frequency)
+                    put("timeLabel", config.timeLabel)
+                    put("categoryLabel", config.categoryLabel)
+                    put("languageName", config.languageName)
+                }
+            )
+        }
+    }
+
     fun exportProjectBundleFile(short: ShortProject, workspace: ProjectWorkspaceData): File {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeName = short.title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24).ifBlank { "project" }
@@ -453,7 +483,14 @@ class StudioWorkspaceStore(private val context: Context) {
                 put("bgTopHex", d.thumbnailConfig.bgTopHex)
                 put("bgBottomHex", d.thumbnailConfig.bgBottomHex)
                 put("subjectImageFileName", d.thumbnailConfig.subjectImageFileName)
+                put("foregroundImageFileName", d.thumbnailConfig.foregroundImageFileName)
                 put("templateIndex", d.thumbnailConfig.templateIndex)
+                put("aspectMode", d.thumbnailConfig.aspectMode)
+                put("showRedArrow", d.thumbnailConfig.showRedArrow)
+                put("showHighlightCircle", d.thumbnailConfig.showHighlightCircle)
+                put("showFireBadge", d.thumbnailConfig.showFireBadge)
+                put("show4kBadge", d.thumbnailConfig.show4kBadge)
+                put("strokeColorHex", d.thumbnailConfig.strokeColorHex)
             }
         )
     }
@@ -617,7 +654,14 @@ class StudioWorkspaceStore(private val context: Context) {
                 bgTopHex = thObj.optLong("bgTopHex", 0xFF141B29),
                 bgBottomHex = thObj.optLong("bgBottomHex", 0xFF090C12),
                 subjectImageFileName = thObj.optString("subjectImageFileName"),
-                templateIndex = thObj.optInt("templateIndex", 0)
+                foregroundImageFileName = thObj.optString("foregroundImageFileName"),
+                templateIndex = thObj.optInt("templateIndex", 0),
+                aspectMode = thObj.optString("aspectMode", "16:9"),
+                showRedArrow = thObj.optBoolean("showRedArrow", false),
+                showHighlightCircle = thObj.optBoolean("showHighlightCircle", false),
+                showFireBadge = thObj.optBoolean("showFireBadge", false),
+                show4kBadge = thObj.optBoolean("show4kBadge", true),
+                strokeColorHex = thObj.optLong("strokeColorHex", 0xFF000000)
             )
         } else ThumbnailConfig()
 

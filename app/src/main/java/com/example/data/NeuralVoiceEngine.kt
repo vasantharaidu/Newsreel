@@ -50,22 +50,25 @@ class NeuralVoiceEngine(
     private val audioHelper: AudioRecorderHelper
 ) {
     private val cloneClient = SelfHostedCloneClient(context)
+    val sarvamService = SarvamTtsService(context, audioHelper)
 
     fun checkAvailability(): EngineAvailabilityStatus {
         val cloneReady = cloneClient.loadConfig().isReady && cloneClient.resolveSavedReferenceSample() != null
-        val active = if (cloneReady) {
-            VoiceProviderEngine.CUSTOM_CLONE_SERVER
-        } else {
-            VoiceProviderEngine.GEMINI_AUDIO
+        val sarvamReady = sarvamService.isConfigured()
+        val active = when {
+            cloneReady -> VoiceProviderEngine.CUSTOM_CLONE_SERVER
+            sarvamReady -> VoiceProviderEngine.SARVAM_BULBUL
+            else -> VoiceProviderEngine.GEMINI_AUDIO
         }
         val label = when (active) {
             VoiceProviderEngine.CUSTOM_CLONE_SERVER -> "My Cloned Voice Server active (IndicF5 / XTTS-v2)"
-            VoiceProviderEngine.GEMINI_AUDIO -> "Gemini Human Voice (ta-IN / en-IN • No Keys)"
+            VoiceProviderEngine.SARVAM_BULBUL -> "Sarvam AI Bulbul v4-flash (48kHz Studio TA/EN)"
+            VoiceProviderEngine.GEMINI_AUDIO -> "Gemini Human Voice (ta-IN / en-IN • Auto Fallback)"
             VoiceProviderEngine.ON_DEVICE_NEURAL -> "On-Device HD TTS"
         }
         return EngineAvailabilityStatus(
             cloneServerReady = cloneReady,
-            geminiConfigured = true, // Firebase AI Logic uses App Check (no API key needed)
+            geminiConfigured = true,
             activeEngine = active,
             summaryLabel = label
         )
@@ -185,7 +188,27 @@ class NeuralVoiceEngine(
             Log.w(TAG, "Custom clone server failed, falling back: ${cloneRes.exceptionOrNull()?.message}")
         }
 
-        // 1. Keyless Gemini Human TTS via Firebase AI Logic (AUDIO response modality + SpeechConfig)
+        // 1. Primary Cloud TTS: Sarvam AI Bulbul v4-flash (with automatic bulbul:v3 fallback) when configured
+        if (sarvamService.isConfigured()) {
+            val sarvamRes = sarvamService.synthesizeToWav(
+                scriptText = safeText,
+                languageMix = languageMix,
+                speakerId = voice.sarvamSpeakerId,
+                pace = (speakingRate * emotion.paceMultiplier).coerceIn(0.5f, 2.0f),
+                pitch = emotion.pitchOffset.coerceIn(-0.5f, 0.5f),
+                loudness = 1.2f,
+                outputFile = outputFile
+            )
+            if (sarvamRes.isSuccess) {
+                val dur = probeWavOrMediaDurationMs(outputFile)
+                return@withContext Result.success(
+                    SynthesizedClip(outputFile, dur, VoiceProviderEngine.SARVAM_BULBUL)
+                )
+            }
+            Log.w(TAG, "Sarvam Bulbul TTS failed, falling back to Gemini TTS: ${sarvamRes.exceptionOrNull()?.message}")
+        }
+
+        // 2. Fallback Cloud TTS: Keyless Gemini Human TTS via Firebase AI Logic (AUDIO response modality + SpeechConfig)
         val geminiRes = synthesizeGeminiExpressiveAudio(
             text = safeText,
             voice = voice,

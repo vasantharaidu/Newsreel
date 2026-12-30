@@ -594,4 +594,192 @@ class ShortsAiService {
             )
         }
     }
+
+    suspend fun rewriteAndBoostScript(
+        headline: String,
+        currentHook: String,
+        currentBody: String,
+        currentCta: String,
+        outputLanguage: NewsLanguage
+    ): Result<Triple<String, String, String>> {
+        return try {
+            val langLabel = when (outputLanguage) {
+                NewsLanguage.TAMIL -> "crisp natural Tamil script (தமிழ்)"
+                NewsLanguage.ENGLISH -> "authoritative Indian English broadcast style"
+                NewsLanguage.BILINGUAL -> "engaging natural Tamil + English Tanglish creator style"
+            }
+            val prompt = """
+                Rewrite this YouTube video script into a high-retention screenplay in $langLabel with punchy 0-3s hook, clear scene beats, and strong subscribe CTA.
+                Keep it strictly factual, natural to speak aloud (NO markdown stars or emojis), and advertiser-friendly.
+
+                Headline: $headline
+                Current Hook: $currentHook
+                Current Body: $currentBody
+                Current CTA: $currentCta
+            """.trimIndent()
+
+            val schema = Schema.obj(
+                properties = mapOf(
+                    "hook" to Schema.string(description = "0-3s pattern-interrupt viral hook"),
+                    "scriptBody" to Schema.string(description = "High-retention screenplay body with spoken transitions"),
+                    "cta" to Schema.string(description = "Audience question + Subscribe CTA")
+                )
+            )
+            val primary = Firebase.ai.generativeModel(
+                modelName = "gemini-4-hydrogen",
+                generationConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = schema
+                    maxOutputTokens = 4096
+                    thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+                }
+            )
+            val fallback = Firebase.ai.generativeModel(
+                modelName = "gemini-3.5-flash-lite",
+                generationConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = schema
+                    maxOutputTokens = 4096
+                    thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                }
+            )
+            val jsonStr = try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    val sb = StringBuilder()
+                    primary.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val sb = StringBuilder()
+                    fallback.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            }
+            val obj = JSONObject(jsonStr)
+            Result.success(
+                Triple(
+                    obj.optString("hook", currentHook).trim(),
+                    obj.optString("scriptBody", currentBody).trim(),
+                    obj.optString("cta", currentCta).trim()
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "rewriteAndBoostScript failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun generateViralThumbnailConcept(
+        headline: String,
+        category: String,
+        language: NewsLanguage
+    ): Result<Triple<String, String, Int>> {
+        return try {
+            val langHint = if (language == NewsLanguage.ENGLISH) "English" else "Tamil or crisp Tanglish (2-5 punchy words)"
+            val schema = Schema.obj(
+                properties = mapOf(
+                    "thumbnailHeadline" to Schema.string(description = "2-5 bold words in $langHint for maximum YouTube CTR"),
+                    "badgeText" to Schema.string(description = "Short 1-2 word badge like BREAKING, EXCLUSIVE, SHOCKING"),
+                    "presetIndex" to Schema.integer(description = "0=Breaking Red, 1=Yellow/Black, 2=Movie Glow, 3=Shocking Reveal, 4=Minimal Newsroom, 5=Comedy Pop")
+                )
+            )
+            val model = Firebase.ai.generativeModel(
+                modelName = "gemini-3.5-flash-lite",
+                generationConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = schema
+                    maxOutputTokens = 1024
+                    thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                }
+            )
+            val prompt = "Suggest a high-CTR YouTube thumbnail headline ($langHint), badge, and presetIndex (0..5) for: [$category] $headline"
+            val sb = StringBuilder()
+            withTimeout(25_000L) {
+                model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            }
+            val obj = JSONObject(sb.toString())
+            Result.success(
+                Triple(
+                    obj.optString("thumbnailHeadline", headline.take(32)).trim(),
+                    obj.optString("badgeText", "BREAKING").trim().uppercase().take(16),
+                    obj.optInt("presetIndex", 0).coerceIn(0, 5)
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "generateViralThumbnailConcept failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun chatWithPersona(
+        personaName: String,
+        userPrompt: String,
+        activeHeadline: String,
+        outputLanguage: NewsLanguage
+    ): Result<String> {
+        return try {
+            val personaDirective = when (personaName) {
+                "ChatGPT" -> "You are acting in a crisp, structured ChatGPT creative assistant persona: give clear numbered bullet steps, viral hooks, and practical YouTube retention tips."
+                "Claude" -> "You are acting in a thoughtful, nuanced Claude editorial writer persona: focus on natural storytelling, authentic human tone, and accurate journalistic framing."
+                "Meta AI" -> "You are acting in a fast, social-media-savvy Meta AI Shorts & Reels strategist persona: optimize for viral shareability, punchy captions, and trend angles."
+                else -> "You are Gemini Studio Copilot, an expert Tamil & English YouTube news producer and Shorts director."
+            }
+            val langHint = when (outputLanguage) {
+                NewsLanguage.TAMIL -> "Respond primarily in natural spoken Tamil (தமிழ்) when writing script lines."
+                NewsLanguage.ENGLISH -> "Respond in crisp Indian English."
+                NewsLanguage.BILINGUAL -> "Respond in Tamil + English mix suited for Tamil YouTube creators."
+            }
+            val sys = content {
+                text("$personaDirective $langHint Keep spoken script lines clean without markdown clutter so creators can send them straight to their video script.")
+            }
+            val primary = Firebase.ai.generativeModel(
+                modelName = "gemini-4-hydrogen",
+                generationConfig = generationConfig {
+                    maxOutputTokens = 2048
+                    thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+                },
+                systemInstruction = sys
+            )
+            val fallback = Firebase.ai.generativeModel(
+                modelName = "gemini-3.5-flash-lite",
+                generationConfig = generationConfig {
+                    maxOutputTokens = 2048
+                    thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                },
+                systemInstruction = sys
+            )
+            val fullPrompt = if (activeHeadline.isNotBlank()) {
+                "Active Story Context: $activeHeadline\n\nCreator Request: $userPrompt"
+            } else {
+                userPrompt
+            }
+            val reply = try {
+                withTimeout(25_000L) {
+                    val sb = StringBuilder()
+                    primary.generateContentStream(fullPrompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString().trim()
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                withTimeout(30_000L) {
+                    val sb = StringBuilder()
+                    fallback.generateContentStream(fullPrompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString().trim()
+                }
+            }
+            if (reply.isBlank()) Result.failure(IllegalStateException("AI returned an empty reply."))
+            else Result.success(reply)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "chatWithPersona failed", e)
+            Result.failure(e)
+        }
+    }
 }

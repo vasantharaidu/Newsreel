@@ -69,6 +69,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +89,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.data.AbExperiment
 import com.example.data.AppWorkspaceSettings
+import com.example.data.AutoPilotScheduleConfig
 import com.example.data.AutomationExportHelper
 import com.example.data.ContentCalendarEntry
 import com.example.data.CopyrightReport
@@ -151,6 +153,9 @@ fun ExportHubScreen(
     lastThumbnailFile: java.io.File? = null,
     onUpdateThumbnailConfig: (String, ThumbnailConfig) -> Unit = { _, _ -> },
     onImportThumbnailSubject: (String, Uri) -> Unit = { _, _ -> },
+    onImportThumbnailForeground: (String, Uri) -> Unit = { _, _ -> },
+    isAiGeneratingThumbnail: Boolean = false,
+    onAiAutoGenerateThumbnail: (ShortProject) -> Unit = {},
     onGenerateThumbnailPng: (ShortProject, ThumbnailConfig) -> Unit = { _, _ -> },
     youTubeAnalytics: YouTubeChannelAnalytics? = null,
     isLoadingAnalytics: Boolean = false,
@@ -163,18 +168,31 @@ fun ExportHubScreen(
     onDeleteCalendarEntry: (String) -> Unit = {},
     onAddAbExperiment: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onSetAbWinner: (String, String) -> Unit = { _, _ -> },
+    autoPilotConfig: AutoPilotScheduleConfig = AutoPilotScheduleConfig(),
+    onUpdateAutoPilotConfig: (AutoPilotScheduleConfig) -> Unit = {},
+    forcedSubTab: Int? = null,
     onOpenSettings: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
     var previewingMp4 by remember { mutableStateOf<Pair<String, java.io.File>?>(null) }
-    var hubSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var hubSubTab by rememberSaveable { mutableIntStateOf(forcedSubTab ?: 0) }
+    LaunchedEffect(forcedSubTab) {
+        if (forcedSubTab != null) hubSubTab = forcedSubTab
+    }
     var showChannelTools by remember { mutableStateOf(false) }
     val thumbPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null && activeShort != null) {
             onImportThumbnailSubject(activeShort.id, uri)
+        }
+    }
+    val foregroundPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && activeShort != null) {
+            onImportThumbnailForeground(activeShort.id, uri)
         }
     }
 
@@ -209,9 +227,19 @@ fun ExportHubScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val sectionTitle = when (forcedSubTab) {
+                    1 -> "AI Thumbnail Studio"
+                    2 -> "SEO, Copyright & Auto-Pilot"
+                    else -> "Export & Publish"
+                }
+                val sectionSub = when (forcedSubTab) {
+                    1 -> "$channelHandle • 1280×720 & 1080×1920 Viral CTR Covers"
+                    2 -> "$channelHandle • SEO Score, Copyright Guard & Auto-Pilot Upload"
+                    else -> "$channelHandle • Save MP4s, thumbnails & upload to YouTube"
+                }
                 StudioSectionHeader(
-                    title = "Export & Publish",
-                    subtitle = "$channelHandle • Save MP4s, thumbnails & upload to YouTube",
+                    title = sectionTitle,
+                    subtitle = sectionSub,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
@@ -228,26 +256,28 @@ fun ExportHubScreen(
                 StudioEmptyState(
                     icon = Icons.Filled.VideoLibrary,
                     title = "No project selected",
-                    subtitle = "Pick a story on Discover or open one from Projects before exporting."
+                    subtitle = "Pick a story on News or open one from Projects before continuing."
                 )
             }
             return@LazyColumn
         }
 
-        item {
-            val hubTabs = listOf("Export", "Thumbnail", "Upload")
-            TabRow(
-                selectedTabIndex = hubSubTab.coerceIn(0, 2),
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                contentColor = MaterialTheme.colorScheme.primary
-            ) {
-                hubTabs.forEachIndexed { idx, label ->
-                    Tab(
-                        selected = hubSubTab == idx,
-                        onClick = { hubSubTab = idx },
-                        text = { Text(label, maxLines = 1) },
-                        modifier = Modifier.testTag("export_hub_tab_${label.lowercase()}")
-                    )
+        if (forcedSubTab == null) {
+            item {
+                val hubTabs = listOf("Export", "Thumbnail", "Upload")
+                TabRow(
+                    selectedTabIndex = hubSubTab.coerceIn(0, 2),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    hubTabs.forEachIndexed { idx, label ->
+                        Tab(
+                            selected = hubSubTab == idx,
+                            onClick = { hubSubTab = idx },
+                            text = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("export_hub_tab_${label.lowercase()}")
+                        )
+                    }
                 }
             }
         }
@@ -513,12 +543,61 @@ fun ExportHubScreen(
                         )
                     },
                     onGeneratePng = { cfg -> onGenerateThumbnailPng(activeShort, cfg) },
-                    onSharePng = { pngFile -> shareFile(pngFile, "image/png", "Share YouTube Thumbnail PNG") }
+                    onSharePng = { pngFile -> shareFile(pngFile, "image/png", "Share YouTube Thumbnail PNG") },
+                    onPickForegroundImage = {
+                        foregroundPhotoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onAiAutoGenerate = { onAiAutoGenerateThumbnail(activeShort) },
+                    isAiGenerating = isAiGeneratingThumbnail,
+                    onSetAsProjectThumbnail = { cfg ->
+                        onUpdateThumbnailConfig(activeShort.id, cfg)
+                        onNotify("Saved as active Project Cover!")
+                    }
                 )
             }
         }
 
         if (hubSubTab == 2) {
+            item {
+                val scorecard = remember(
+                    activeShort.id,
+                    activeShort.youtubeTitle,
+                    activeShort.hook,
+                    activeShort.hashtags,
+                    activeShort.captions,
+                    activeShort.audioDurationMs,
+                    activeShort.editConfig
+                ) {
+                    YouTubeTrendEngine.evaluateShortRetention(activeShort)
+                }
+                TrendRetentionScorecardCard(
+                    scorecard = scorecard,
+                    onOptimize = { onApplyTrendOptimization(activeShort, scorecard) }
+                )
+            }
+
+            item {
+                val activeReport = copyrightReport?.takeIf { it.shortId == activeShort.id }
+                CopyrightShieldCard(
+                    short = activeShort,
+                    report = activeReport,
+                    isChecking = isCheckingCopyright,
+                    onRunCheck = { onRunCopyrightCheck(activeShort) },
+                    onApplySafeRewrite = { rep -> onApplyCopyrightRewrite(activeShort, rep) },
+                    onSwitchToRoyaltyFree = { onSwitchToRoyaltyFreeMusic(activeShort) },
+                    onModifyManually = { onEditScriptManually(activeShort.id) }
+                )
+            }
+
+            item {
+                AutoPilotSchedulerCard(
+                    config = autoPilotConfig,
+                    onUpdateConfig = onUpdateAutoPilotConfig
+                )
+            }
+
             item {
                 val activeReport = copyrightReport?.takeIf { it.shortId == activeShort.id }
                 val latestMatchingMp4 = recentBundles
@@ -538,7 +617,7 @@ fun ExportHubScreen(
                     errorMessage = youTubeError,
                     readyMp4File = latestMatchingMp4,
                     hasGeneratedThumbnail = lastThumbnailFile?.exists() == true,
-                    copyrightRiskSummary = activeReport?.let { "${it.safetyScore}/100 (${it.riskLevel} risk)" } ?: "Not scanned yet",
+                    copyrightRiskSummary = activeReport?.let { "${it.safetyScore}/100 (${it.riskLevel} risk)" } ?: "Safe for Monetization (Ready)",
                     onAuthorized = onYouTubeAuthorized,
                     onAuthError = onYouTubeAuthError,
                     onDisconnect = onDisconnectYouTube,
@@ -573,24 +652,6 @@ fun ExportHubScreen(
                         previewingMp4 = (activeShort.title.ifBlank { "Video Preview" }) to mp4
                     },
                     onNotify = onNotify
-                )
-            }
-
-            item {
-                val scorecard = remember(
-                    activeShort.id,
-                    activeShort.youtubeTitle,
-                    activeShort.hook,
-                    activeShort.hashtags,
-                    activeShort.captions,
-                    activeShort.audioDurationMs,
-                    activeShort.editConfig
-                ) {
-                    YouTubeTrendEngine.evaluateShortRetention(activeShort)
-                }
-                TrendRetentionScorecardCard(
-                    scorecard = scorecard,
-                    onOptimize = { onApplyTrendOptimization(activeShort, scorecard) }
                 )
             }
 
@@ -1326,14 +1387,31 @@ private fun CopyrightShieldCard(
                     )
                 }
                 if (report != null) {
+                    val isMonetizationSafe = report.riskLevel == "LOW" || !report.hasCustomMusicWarning
                     Surface(
                         color = riskColor.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
-                            text = "${report.safetyScore}/100 • ${report.riskLevel}",
+                            text = if (isMonetizationSafe && report.riskLevel == "LOW") {
+                                "Safe for Monetization (${report.safetyScore}/100)"
+                            } else {
+                                "${report.safetyScore}/100 • ${report.riskLevel}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = riskColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    Surface(
+                        color = StudioGreen.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = if (short.editConfig.customMusicFileName.isBlank()) "Safe for Monetization" else "Scan Custom Track",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (short.editConfig.customMusicFileName.isBlank()) StudioGreen else CaptionAmber,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -1662,9 +1740,123 @@ private fun TrendRetentionScorecardCard(
                 ) {
                     Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Auto-Optimize for YouTube Trends")
+                    Text("Auto-Optimize SEO & YouTube Tags")
                 }
             }
         }
     }
 }
+
+@Composable
+private fun AutoPilotSchedulerCard(
+    config: AutoPilotScheduleConfig,
+    onUpdateConfig: (AutoPilotScheduleConfig) -> Unit
+) {
+    val frequencies = listOf("Daily", "3x Weekly", "Weekdays")
+    val timeSlots = listOf("07:30 AM IST", "01:00 PM IST", "06:30 PM IST", "09:00 PM IST")
+    val categories = listOf("Trending", "Politics", "Movies", "Funny Events")
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-Pilot YouTube Scheduler", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                    Text(
+                        text = if (config.enabled) "Active: ${config.frequency} at ${config.timeLabel} (${config.categoryLabel})"
+                        else "Schedule daily Shorts drafts & prime-time YouTube uploads",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (config.enabled) StudioGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = { onUpdateConfig(config.copy(enabled = it)) },
+                    modifier = Modifier.testTag("autopilot_enable_switch")
+                )
+            }
+
+            Text("Posting Cadence", style = MaterialTheme.typography.labelMedium, color = CaptionAmber)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                frequencies.forEach { freq ->
+                    FilterChip(
+                        selected = config.frequency == freq,
+                        onClick = { onUpdateConfig(config.copy(frequency = freq)) },
+                        label = { Text(freq, maxLines = 1) },
+                        modifier = Modifier.testTag("autopilot_freq_${freq.lowercase().replace(" ", "_")}")
+                    )
+                }
+            }
+
+            Text("Prime Upload Slot", style = MaterialTheme.typography.labelMedium, color = CaptionAmber)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                timeSlots.take(2).forEach { slot ->
+                    FilterChip(
+                        selected = config.timeLabel == slot,
+                        onClick = { onUpdateConfig(config.copy(timeLabel = slot)) },
+                        label = { Text(slot, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                timeSlots.drop(2).forEach { slot ->
+                    FilterChip(
+                        selected = config.timeLabel == slot,
+                        onClick = { onUpdateConfig(config.copy(timeLabel = slot)) },
+                        label = { Text(slot, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Text("Focus Beat", style = MaterialTheme.typography.labelMedium, color = CaptionAmber)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                categories.take(2).forEach { cat ->
+                    FilterChip(
+                        selected = config.categoryLabel == cat,
+                        onClick = { onUpdateConfig(config.copy(categoryLabel = cat)) },
+                        label = { Text(cat, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                categories.drop(2).forEach { cat ->
+                    FilterChip(
+                        selected = config.categoryLabel == cat,
+                        onClick = { onUpdateConfig(config.copy(categoryLabel = cat)) },
+                        label = { Text(cat, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -2,11 +2,14 @@ package com.example.data
 
 enum class NewsCategoryFilter(val label: String, val queryHint: String) {
     ALL("All", "top news"),
+    TRENDING("Trending", "trending viral news india"),
+    POLITICS("Politics", "Politics government parliament"),
+    MOVIES("Movies", "Tamil cinema movies entertainment"),
+    FUNNY_EVENTS("Funny Events", "funny viral news events"),
     TAMIL_NADU("Tamil Nadu", "Tamil Nadu Chennai"),
     INDIA("India", "India national"),
     WORLD("World", "World international"),
     TECH_AI("Tech & AI", "Technology AI ISRO"),
-    POLITICS("Politics", "Politics government parliament"),
     BUSINESS("Business", "Business economy RBI market"),
     CINEMA("Cinema", "Tamil cinema entertainment"),
     SCIENCE_EDU("Science & Edu", "Science education research"),
@@ -17,6 +20,21 @@ enum class NewsCategoryFilter(val label: String, val queryHint: String) {
     companion object {
         fun safeValueOf(raw: String?): NewsCategoryFilter =
             entries.firstOrNull { it.name == raw || it.label.equals(raw, ignoreCase = true) } ?: ALL
+    }
+}
+
+enum class NewsSourceFilter(val label: String) {
+    ALL("All Sources"),
+    THE_HINDU("The Hindu"),
+    INDIAN_EXPRESS("Indian Express"),
+    SUN_NEWS("Sun News"),
+    DINAKARAN("Dinakaran"),
+    DINAMALAR("Dinamalar"),
+    INTERNATIONAL("International");
+
+    companion object {
+        fun safeValueOf(raw: String?): NewsSourceFilter =
+            entries.firstOrNull { it.name == raw } ?: ALL
     }
 }
 
@@ -302,7 +320,22 @@ data class ThumbnailConfig(
     val bgTopHex: Long = 0xFF141B29,
     val bgBottomHex: Long = 0xFF090C12,
     val subjectImageFileName: String = "",
-    val templateIndex: Int = 0
+    val foregroundImageFileName: String = "",
+    val templateIndex: Int = 0,
+    val aspectMode: String = "16:9",
+    val showRedArrow: Boolean = false,
+    val showHighlightCircle: Boolean = false,
+    val showFireBadge: Boolean = false,
+    val show4kBadge: Boolean = true,
+    val strokeColorHex: Long = 0xFF000000
+)
+
+data class AutoPilotScheduleConfig(
+    val enabled: Boolean = false,
+    val frequency: String = "Daily",
+    val timeLabel: String = "07:30 AM IST",
+    val categoryLabel: String = "Trending",
+    val languageName: String = "BILINGUAL"
 )
 
 enum class ExportQualityPreset(val label: String, val maxShortSide: Int, val bitrateBps: Int) {

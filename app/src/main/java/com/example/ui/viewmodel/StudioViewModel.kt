@@ -101,6 +101,16 @@ import com.example.data.YouTubeTrendEngine
 import com.example.data.YouTubeUploadResult
 import com.example.data.YouTubeUploadService
 import com.example.data.YouTubeVideoRenderer
+import android.content.Intent
+import androidx.core.content.FileProvider
+import com.example.data.AutoPilotScheduleConfig
+import com.example.data.NewsSourceFilter
+import com.example.data.ProLayoutTemplate
+import com.example.data.ProLayoutsCatalog
+import com.example.data.SarvamTtsService
+import com.example.data.ScriptLanguageMix
+import com.example.data.VoiceProviderEngine
+import com.example.ui.screens.AiHubChatMessage
 import androidx.credentials.CredentialManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -138,6 +148,7 @@ class StudioViewModel(
 
     private val audioHelper = AudioRecorderHelper(appContext)
     private val neuralVoiceEngine = NeuralVoiceEngine(appContext, audioHelper)
+    private val sarvamTtsService = SarvamTtsService(appContext, audioHelper)
     private val voiceSampleMatcher = VoiceSampleMatcher(appContext)
     private val cloneClient = SelfHostedCloneClient(appContext)
     private val workspaceStore = StudioWorkspaceStore(appContext)
@@ -203,6 +214,12 @@ class StudioViewModel(
     private val _selectedCategoryFilter = MutableStateFlow(NewsCategoryFilter.ALL)
     val selectedCategoryFilter: StateFlow<NewsCategoryFilter> = _selectedCategoryFilter.asStateFlow()
 
+    private val _selectedSourceFilter = MutableStateFlow(NewsSourceFilter.ALL)
+    val selectedSourceFilter: StateFlow<NewsSourceFilter> = _selectedSourceFilter.asStateFlow()
+
+    private val _activeFormat = MutableStateFlow(YouTubeFormat.SHORTS_9_16)
+    val activeFormat: StateFlow<YouTubeFormat> = _activeFormat.asStateFlow()
+
     private val _newsState = MutableStateFlow<UiState<List<NewsArticle>>>(UiState.Loading)
     val newsState: StateFlow<UiState<List<NewsArticle>>> = _newsState.asStateFlow()
 
@@ -211,6 +228,30 @@ class StudioViewModel(
 
     private val _isGeneratingScript = MutableStateFlow(false)
     val isGeneratingScript: StateFlow<Boolean> = _isGeneratingScript.asStateFlow()
+
+    private val _isRewritingScript = MutableStateFlow(false)
+    val isRewritingScript: StateFlow<Boolean> = _isRewritingScript.asStateFlow()
+
+    private val _isAiGeneratingThumbnail = MutableStateFlow(false)
+    val isAiGeneratingThumbnail: StateFlow<Boolean> = _isAiGeneratingThumbnail.asStateFlow()
+
+    private val _sarvamUserKey = MutableStateFlow(sarvamTtsService.getSavedUserApiKey())
+    val sarvamUserKey: StateFlow<String> = _sarvamUserKey.asStateFlow()
+
+    private val _sarvamKeyConfigured = MutableStateFlow(sarvamTtsService.isConfigured())
+    val sarvamKeyConfigured: StateFlow<Boolean> = _sarvamKeyConfigured.asStateFlow()
+
+    private val _autoPilotConfig = MutableStateFlow(workspaceStore.loadAutoPilotConfig())
+    val autoPilotConfig: StateFlow<AutoPilotScheduleConfig> = _autoPilotConfig.asStateFlow()
+
+    private val _multiAiPersona = MutableStateFlow("Gemini")
+    val multiAiPersona: StateFlow<String> = _multiAiPersona.asStateFlow()
+
+    private val _multiAiMessages = MutableStateFlow<List<AiHubChatMessage>>(emptyList())
+    val multiAiMessages: StateFlow<List<AiHubChatMessage>> = _multiAiMessages.asStateFlow()
+
+    private val _isSendingAiChat = MutableStateFlow(false)
+    val isSendingAiChat: StateFlow<Boolean> = _isSendingAiChat.asStateFlow()
 
     // --- Pro News Studio Workspace, Multi-Source Research, Bilingual & Settings State ---
     private val _workspaceSettings = MutableStateFlow(workspaceStore.loadSettings())
@@ -560,17 +601,27 @@ class StudioViewModel(
 
     fun refreshNews(
         language: NewsLanguage = _selectedLanguage.value,
-        categoryFilter: NewsCategoryFilter = _selectedCategoryFilter.value
+        categoryFilter: NewsCategoryFilter = _selectedCategoryFilter.value,
+        sourceFilter: NewsSourceFilter = _selectedSourceFilter.value
     ) {
         _selectedCategoryFilter.value = categoryFilter
+        _selectedSourceFilter.value = sourceFilter
         viewModelScope.launch {
             _newsState.value = UiState.Loading
-            val result = newsRepo.fetchLiveNews(language, categoryFilter)
+            val result = newsRepo.fetchLiveNews(language, categoryFilter, sourceFilter)
             _newsState.value = result.fold(
                 onSuccess = { UiState.Success(it) },
                 onFailure = { UiState.Error(it.localizedMessage ?: "Unable to fetch news feeds.") }
             )
         }
+    }
+
+    fun setSourceFilter(sourceFilter: NewsSourceFilter) {
+        refreshNews(_selectedLanguage.value, _selectedCategoryFilter.value, sourceFilter)
+    }
+
+    fun setActiveFormat(format: YouTubeFormat) {
+        _activeFormat.value = format
     }
 
     fun searchNews(query: String, language: NewsLanguage = _selectedLanguage.value) {
@@ -2008,6 +2059,8 @@ class StudioViewModel(
                     _toastMessage.value = when (clip.usedEngine) {
                         com.example.data.VoiceProviderEngine.GEMINI_AUDIO ->
                             "Human voice ready: ${activeVoice.displayName} (${mix.shortBadge}, ${secs}s)!"
+                        com.example.data.VoiceProviderEngine.SARVAM_BULBUL ->
+                            "Sarvam 48kHz voice ready: ${activeVoice.displayName} (${secs}s)!"
                         com.example.data.VoiceProviderEngine.CUSTOM_CLONE_SERVER ->
                             "Cloned voice ready (${secs}s)!"
                         com.example.data.VoiceProviderEngine.ON_DEVICE_NEURAL ->
@@ -2408,9 +2461,67 @@ class StudioViewModel(
                 } ?: throw IllegalStateException("Unable to read selected image.")
                 val ws = getOrLoadWorkspace(shortId)
                 saveProjectWorkspace(ws.copy(thumbnailConfig = ws.thumbnailConfig.copy(subjectImageFileName = fileName)))
-                _toastMessage.value = "Thumbnail subject photo updated!"
+                _toastMessage.value = "Thumbnail background photo updated!"
             } catch (e: Exception) {
                 _toastMessage.value = "Photo import failed: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun importThumbnailForegroundFromUri(shortId: String, uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val imgDir = File(appContext.filesDir, "images").apply { mkdirs() }
+                val fileName = "thumb_fg_${shortId}_${System.currentTimeMillis()}.jpg"
+                val dest = File(imgDir, fileName)
+                appContext.contentResolver.openInputStream(uri)?.use { inp ->
+                    dest.outputStream().use { out -> inp.copyTo(out) }
+                } ?: throw IllegalStateException("Unable to read selected cutout photo.")
+                val ws = getOrLoadWorkspace(shortId)
+                saveProjectWorkspace(ws.copy(thumbnailConfig = ws.thumbnailConfig.copy(foregroundImageFileName = fileName)))
+                _toastMessage.value = "Foreground anchor/person cutout updated!"
+            } catch (e: Exception) {
+                _toastMessage.value = "Cutout import failed: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun aiGenerateThumbnailConcept(short: ShortProject) {
+        if (_isAiGeneratingThumbnail.value) return
+        viewModelScope.launch {
+            _isAiGeneratingThumbnail.value = true
+            try {
+                aiService.generateViralThumbnailConcept(
+                    headline = short.sourceHeadline.ifBlank { short.title },
+                    category = short.category,
+                    language = short.languageEnum
+                ).onSuccess { (headlineText, badgeText, presetIdx) ->
+                    val ws = getOrLoadWorkspace(short.id)
+                    val presetColors = listOf(
+                        Triple(0xFFFF3B30L, 0xFF240B12L, 0xFF090B10L),
+                        Triple(0xFFFFD000L, 0xFF1A180DL, 0xFF08090CL),
+                        Triple(0xFF7C3AEDL, 0xFF1A0F2EL, 0xFF090B14L),
+                        Triple(0xFF00E5FFL, 0xFF0C1E2BL, 0xFF070A10L),
+                        Triple(0xFFFFFFFFL, 0xFF131A26L, 0xFF0B0F17L),
+                        Triple(0xFFFF6D00L, 0xFF24140BL, 0xFF0B0F17L)
+                    )
+                    val colors = presetColors.getOrElse(presetIdx) { presetColors.first() }
+                    val updated = ws.thumbnailConfig.copy(
+                        headlineText = headlineText,
+                        badgeText = badgeText,
+                        templateIndex = presetIdx,
+                        accentHex = colors.first,
+                        bgTopHex = colors.second,
+                        bgBottomHex = colors.third,
+                        showFireBadge = true
+                    )
+                    updateThumbnailConfig(short.id, updated)
+                    _toastMessage.value = "Gemini generated high-CTR thumbnail layout!"
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "AI thumbnail idea failed."
+                }
+            } finally {
+                _isAiGeneratingThumbnail.value = false
             }
         }
     }
@@ -2428,7 +2539,8 @@ class StudioViewModel(
                     saveToGallery = true
                 ).onSuccess { file ->
                     _lastThumbnailFile.value = file
-                    _toastMessage.value = "1280×720 Thumbnail saved to Pictures/NewsReelStudio!"
+                    val dims = if (config.aspectMode == "9:16") "1080×1920" else "1280×720"
+                    _toastMessage.value = "$dims Thumbnail saved to Pictures/NewsReelStudio!"
                 }.onFailure { err ->
                     _toastMessage.value = "Thumbnail error: ${err.localizedMessage}"
                 }
@@ -3287,6 +3399,308 @@ class StudioViewModel(
                     _toastMessage.value = "Delete failed: ${err.localizedMessage}"
                 }
         }
+    }
+
+    fun saveSarvamApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        sarvamTtsService.saveUserApiKey(clean)
+        _sarvamUserKey.value = sarvamTtsService.getSavedUserApiKey()
+        _sarvamKeyConfigured.value = sarvamTtsService.isConfigured()
+        _toastMessage.value = if (clean.isBlank()) {
+            "Sarvam AI key cleared from device"
+        } else {
+            "Sarvam AI bulbul:v4-flash key saved privately on device!"
+        }
+    }
+
+    fun generateSarvamVoiceover(
+        short: ShortProject,
+        speakerId: String,
+        pitch: Float,
+        speed: Float
+    ) {
+        if (_isGeneratingFreeTts.value) return
+        viewModelScope.launch {
+            _isGeneratingFreeTts.value = true
+            try {
+                val mix = when (short.languageEnum) {
+                    NewsLanguage.TAMIL -> ScriptLanguageMix.TAMIL
+                    NewsLanguage.BILINGUAL -> ScriptLanguageMix.TANGLISH
+                    NewsLanguage.ENGLISH -> ScriptLanguageMix.ENGLISH
+                }
+                val routing = sarvamTtsService.recommendAnchorForCategory(short.category)
+                val targetSpeaker = speakerId.ifBlank { routing.speakerId }
+                val audioDir = File(appContext.filesDir, "audio").apply { mkdirs() }
+                val rawWav = File(audioDir, "sarvam_${short.id}_${System.currentTimeMillis()}.wav")
+
+                val sarvamRes = if (sarvamTtsService.isConfigured()) {
+                    sarvamTtsService.synthesizeToWav(
+                        scriptText = short.fullNarrationScript,
+                        languageMix = mix,
+                        speakerId = targetSpeaker,
+                        pace = speed.coerceIn(0.6f, 1.8f),
+                        pitch = (pitch - 1.0f).coerceIn(-0.4f, 0.4f),
+                        outputFile = rawWav
+                    )
+                } else {
+                    Result.failure(IllegalStateException("Sarvam key not set"))
+                }
+
+                if (sarvamRes.isSuccess) {
+                    val outMixed = File(audioDir, "sarvam_master_${short.id}_${System.currentTimeMillis()}.wav")
+                    val timings = short.captions.mapIndexed { idx, seg ->
+                        SyncedLineTiming(
+                            lineIndex = idx,
+                            speaker = targetSpeaker,
+                            speakerColorHex = NeuralVoiceCatalog.SPEAKER_PALETTE_HEX[0],
+                            voiceName = targetSpeaker,
+                            text = seg.text,
+                            emotionLabel = routing.speakerLabel,
+                            startMs = seg.startMs,
+                            endMs = seg.endMs
+                        )
+                    }
+                    val mixed = BroadcastAudioMixer.mixBroadcastMaster(
+                        voiceWavFile = rawWav,
+                        lineTimings = timings,
+                        category = short.category,
+                        config = _broadcastMixConfig.value,
+                        outputWavFile = outMixed
+                    ).getOrNull()
+
+                    val finalFile = mixed?.mixedWavFile ?: rawWav
+                    val durMs = mixed?.durationMs
+                        ?: com.example.data.ElevenLabsVoiceService().probeAudioDurationMs(finalFile)
+                            .coerceAtLeast(3000L)
+                    repository.updateShort(
+                        shortId = short.id,
+                        updates = mapOf(
+                            "localVoiceoverReady" to true,
+                            "audioFileName" to finalFile.name,
+                            "audioDurationMs" to durMs,
+                            "status" to ShortStatus.VOICE_READY.name
+                        )
+                    )
+                    _toastMessage.value = "Sarvam 48kHz voiceover ready ($targetSpeaker, ${durMs / 1000}s)!"
+                } else {
+                    // Graceful fallback to NeuralVoiceEngine (Gemini 3.1 Flash TTS / On-device neural)
+                    val (autoVoice, _) = AutoVoiceRouter.autoSelectSingleVoice(
+                        scriptText = short.fullNarrationScript,
+                        category = short.category,
+                        mix = mix,
+                        isSkit = false
+                    )
+                    val fallbackFile = File(audioDir, "voice_${short.id}_${System.currentTimeMillis()}.wav")
+                    neuralVoiceEngine.synthesizeScriptToWav(
+                        scriptText = short.fullNarrationScript,
+                        voice = autoVoice,
+                        languageMix = mix,
+                        emotion = com.example.data.SpeechEmotionCue.WARM_EXPLAINER,
+                        speakingRate = speed.coerceIn(0.85f, 1.25f),
+                        outputFile = fallbackFile
+                    ).onSuccess { clip ->
+                        repository.updateShort(
+                            shortId = short.id,
+                            updates = mapOf(
+                                "localVoiceoverReady" to true,
+                                "audioFileName" to clip.wavFile.name,
+                                "audioDurationMs" to clip.durationMs.coerceAtLeast(3000L),
+                                "status" to ShortStatus.VOICE_READY.name
+                            )
+                        )
+                        val note = if (sarvamTtsService.isConfigured()) "Sarvam fallback -> ${clip.usedEngine.badge}" else "Generated via ${clip.usedEngine.badge}"
+                        _toastMessage.value = "$note (${clip.durationMs / 1000}s)!"
+                    }.onFailure { err ->
+                        _toastMessage.value = err.localizedMessage ?: "Voiceover generation failed."
+                    }
+                }
+            } finally {
+                _isGeneratingFreeTts.value = false
+            }
+        }
+    }
+
+    fun shareVoiceWavFile(activityContext: Context, short: ShortProject) {
+        val file = resolveShortAudioFile(short)
+        if (file == null || !file.exists()) {
+            _toastMessage.value = "Generate or record a voiceover first."
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(activityContext, "${activityContext.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/*"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activityContext.startActivity(Intent.createChooser(intent, "Share Broadcast Voice WAV"))
+        }.onFailure { err ->
+            _toastMessage.value = "Could not share audio: ${err.localizedMessage}"
+        }
+    }
+
+    fun applyProLayout(shortId: String, layout: ProLayoutTemplate) {
+        val current = (shortsState.value as? UiState.Success)?.data.orEmpty().firstOrNull { it.id == shortId }
+            ?: return
+        val nextCfg = ProLayoutsCatalog.applyLayout(current.editConfig, layout)
+        updateShortEditConfig(shortId, nextCfg)
+        _toastMessage.value = "Applied layout: ${layout.name}"
+    }
+
+    fun autoCutSilentGaps(shortId: String) {
+        val short = (shortsState.value as? UiState.Success)?.data.orEmpty().firstOrNull { it.id == shortId }
+            ?: return
+        if (short.captions.isEmpty()) {
+            _toastMessage.value = "Add captions first to auto-cut pauses."
+            return
+        }
+        var cursor = 0L
+        val tightened = short.captions.map { seg ->
+            val clipLen = (seg.endMs - seg.startMs).coerceIn(700L, 4200L)
+            val start = cursor
+            val end = start + clipLen
+            cursor = end + 40L
+            seg.copy(startMs = start, endMs = end, text = seg.text.trim())
+        }
+        val captionsMaps = tightened.map { seg ->
+            buildMap<String, Any> {
+                put("startMs", seg.startMs)
+                put("endMs", seg.endMs)
+                put("text", seg.text.take(200))
+                put("accentWord", seg.accentWord.take(60))
+                if (seg.speaker.isNotBlank()) put("speaker", seg.speaker.take(32))
+                if (seg.speakerColorHex != 0L) put("speakerColorHex", seg.speakerColorHex)
+            }
+        }
+        viewModelScope.launch {
+            repository.updateShort(
+                shortId = shortId,
+                updates = mapOf(
+                    "captions" to captionsMaps,
+                    "audioDurationMs" to (tightened.lastOrNull()?.endMs ?: short.audioDurationMs).coerceAtLeast(3000L)
+                )
+            ).onSuccess {
+                _toastMessage.value = "Auto-Cut removed silent gaps (${tightened.size} tight beats)!"
+            }
+        }
+    }
+
+    fun aiRewriteAndBoostScript(short: ShortProject, language: NewsLanguage) {
+        if (_isRewritingScript.value) return
+        viewModelScope.launch {
+            _isRewritingScript.value = true
+            try {
+                aiService.rewriteAndBoostScript(
+                    headline = short.sourceHeadline.ifBlank { short.title },
+                    currentHook = short.hook,
+                    currentBody = short.scriptBody,
+                    currentCta = short.cta,
+                    outputLanguage = language
+                ).onSuccess { (hook, body, cta) ->
+                    val sentences = listOf(hook, body, cta)
+                        .flatMap { it.split(Regex("[.!?।\n]+")) }
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .take(30)
+                    val slice = (short.audioDurationMs.coerceAtLeast(24_000L) / sentences.size.coerceAtLeast(1)).coerceIn(1800L, 4500L)
+                    val rebuilt = sentences.mapIndexed { idx, txt ->
+                        CaptionSegment(
+                            startMs = idx * slice,
+                            endMs = (idx + 1) * slice,
+                            text = txt.take(120),
+                            accentWord = txt.split(" ").firstOrNull().orEmpty().take(30)
+                        )
+                    }
+                    updateShortContent(
+                        shortId = short.id,
+                        hook = hook,
+                        scriptBody = body,
+                        cta = cta,
+                        youtubeTitle = short.youtubeTitle,
+                        thumbnailHook = short.thumbnailHook,
+                        preset = short.presetEnum,
+                        captions = rebuilt
+                    )
+                    _toastMessage.value = "AI Hook & Screenplay boosted in ${language.label}!"
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "AI rewrite failed."
+                }
+            } finally {
+                _isRewritingScript.value = false
+            }
+        }
+    }
+
+    fun updateAutoPilotConfig(config: AutoPilotScheduleConfig) {
+        _autoPilotConfig.value = config
+        workspaceStore.saveAutoPilotConfig(config)
+        _toastMessage.value = if (config.enabled) {
+            "Auto-Pilot enabled: ${config.frequency} at ${config.timeLabel}"
+        } else {
+            "Auto-Pilot paused"
+        }
+    }
+
+    fun selectMultiAiPersona(persona: String) {
+        _multiAiPersona.value = persona
+    }
+
+    fun sendMultiAiChatMessage(short: ShortProject?, message: String) {
+        val clean = message.trim()
+        if (clean.isBlank() || _isSendingAiChat.value) return
+        val persona = _multiAiPersona.value
+        val userMsg = AiHubChatMessage(
+            id = "u_${System.currentTimeMillis()}",
+            isUser = true,
+            persona = persona,
+            text = clean
+        )
+        _multiAiMessages.value = _multiAiMessages.value + userMsg
+        viewModelScope.launch {
+            _isSendingAiChat.value = true
+            try {
+                aiService.chatWithPersona(
+                    personaName = persona,
+                    userPrompt = clean,
+                    activeHeadline = short?.sourceHeadline?.ifBlank { short.title }.orEmpty(),
+                    outputLanguage = short?.languageEnum ?: _selectedLanguage.value
+                ).onSuccess { reply ->
+                    val botMsg = AiHubChatMessage(
+                        id = "a_${System.currentTimeMillis()}",
+                        isUser = false,
+                        persona = persona,
+                        text = reply
+                    )
+                    _multiAiMessages.value = _multiAiMessages.value + botMsg
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "AI chat failed."
+                }
+            } finally {
+                _isSendingAiChat.value = false
+            }
+        }
+    }
+
+    fun applyAiChatReplyToScript(short: ShortProject, replyText: String) {
+        val clean = replyText.trim()
+        if (clean.isBlank()) return
+        val firstLine = clean.lineSequence().firstOrNull { it.isNotBlank() }?.take(140) ?: short.hook
+        val updatedBody = buildString {
+            append(short.scriptBody.trim())
+            if (isNotEmpty()) append("\n\n")
+            append(clean)
+        }.take(24_000)
+        updateShortContent(
+            shortId = short.id,
+            hook = if (short.hook.isBlank()) firstLine else short.hook,
+            scriptBody = updatedBody,
+            cta = short.cta,
+            youtubeTitle = short.youtubeTitle,
+            thumbnailHook = short.thumbnailHook,
+            preset = short.presetEnum,
+            captions = short.captions
+        )
+        _toastMessage.value = "Sent AI reply directly into your video script!"
     }
 
     override fun onCleared() {

@@ -304,7 +304,14 @@ class LocalStudioStore(private val context: Context) {
         overlayOpacity = (m["overlayOpacity"] as? Number)?.toDouble() ?: base.overlayOpacity,
         introBumperEnabled = (m["introBumperEnabled"] as? Boolean) ?: base.introBumperEnabled,
         outroBumperEnabled = (m["outroBumperEnabled"] as? Boolean) ?: base.outroBumperEnabled,
-        showSourceCredit = (m["showSourceCredit"] as? Boolean) ?: base.showSourceCredit
+        showSourceCredit = (m["showSourceCredit"] as? Boolean) ?: base.showSourceCredit,
+        photoFitMode = m["photoFitMode"]?.toString() ?: base.photoFitMode,
+        photoZoom = (m["photoZoom"] as? Number)?.toDouble() ?: base.photoZoom,
+        photoPanX = (m["photoPanX"] as? Number)?.toDouble() ?: base.photoPanX,
+        photoPanY = (m["photoPanY"] as? Number)?.toDouble() ?: base.photoPanY,
+        vignetteStrength = (m["vignetteStrength"] as? Number)?.toDouble() ?: base.vignetteStrength,
+        voiceChangerPreset = m["voiceChangerPreset"]?.toString() ?: base.voiceChangerPreset,
+        activeLayoutId = m["activeLayoutId"]?.toString() ?: base.activeLayoutId
     )
 
     private fun readShortsFromDisk(userId: String): List<ShortProject> {

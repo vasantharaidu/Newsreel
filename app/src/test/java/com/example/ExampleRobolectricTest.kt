@@ -22,6 +22,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import com.example.data.AudioRecorderHelper
+import com.example.data.AutoPilotScheduleConfig
+import com.example.data.ProLayoutCategory
+import com.example.data.ProLayoutsCatalog
+import com.example.data.SarvamTtsService
+import com.example.data.ScriptLanguageMix
+import com.example.data.VideoEditConfig
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -121,4 +128,55 @@ class ExampleRobolectricTest {
         assertNull(ws.loadRenderCheckpoint())
         assertTrue(!staleTemp.exists())
     }
+
+    @Test
+    fun `pro layouts catalog has 128 searchable templates and applies cleanly`() {
+        assertTrue("Expected at least 120 layouts", ProLayoutsCatalog.allLayouts.size >= 120)
+        assertEquals(128, ProLayoutsCatalog.allLayouts.size)
+
+        val cinemaResults = ProLayoutsCatalog.search("review", ProLayoutCategory.CINEMA_REVIEW)
+        assertTrue(cinemaResults.isNotEmpty())
+
+        val picked = cinemaResults.first()
+        val updated = ProLayoutsCatalog.applyLayout(VideoEditConfig(), picked)
+        assertEquals(picked.id, updated.activeLayoutId)
+        assertEquals(picked.badgeText, updated.badgeText)
+        assertEquals(picked.photoFitMode.name, updated.photoFitMode)
+    }
+
+    @Test
+    fun `sarvam tts routes categories cleanly and persists key locally`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sarvam = SarvamTtsService(context, AudioRecorderHelper(context))
+
+        assertEquals("meera", sarvam.recommendAnchorForCategory("Movies").speakerId)
+        assertEquals("karun", sarvam.recommendAnchorForCategory("Funny Events").speakerId)
+        assertEquals("abhilash", sarvam.recommendAnchorForCategory("Politics").speakerId)
+
+        val pre = sarvam.preprocessForSarvam("₹250 Cr project jumps 18% in Chennai!", ScriptLanguageMix.TANGLISH)
+        assertTrue(pre.contains("crore rupees"))
+        assertTrue(pre.contains("percent"))
+
+        sarvam.saveUserApiKey("test_sarvam_key_123")
+        assertEquals("test_sarvam_key_123", sarvam.getSavedUserApiKey())
+        sarvam.saveUserApiKey("")
+        assertEquals("", sarvam.getSavedUserApiKey())
+    }
+
+    @Test
+    fun `autopilot schedule config persists in local workspace store`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = StudioWorkspaceStore(context)
+        val cfg = AutoPilotScheduleConfig(
+            enabled = true,
+            frequency = "3x Weekly",
+            timeLabel = "06:30 PM IST",
+            categoryLabel = "Movies",
+            languageName = "TAMIL"
+        )
+        store.saveAutoPilotConfig(cfg)
+        val loaded = store.loadAutoPilotConfig()
+        assertEquals(cfg, loaded)
+    }
 }
+

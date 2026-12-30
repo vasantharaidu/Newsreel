@@ -79,12 +79,43 @@ enum class CaptionAccentColor(val label: String, val hex: Long) {
     }
 }
 
+enum class PhotoFitMode(val label: String) {
+    FULL_FILL("Full Fill"),
+    SMART_FIT("Smart Fit"),
+    SPLIT_SCREEN("Split-Screen"),
+    KEN_BURNS("Ken Burns");
+
+    companion object {
+        fun safeValueOf(raw: String?): PhotoFitMode =
+            entries.firstOrNull { it.name == raw } ?: FULL_FILL
+    }
+}
+
+enum class VoiceChangerPreset(
+    val label: String,
+    val pitchShift: Float,
+    val speedFactor: Float,
+    val sarvamPace: Float,
+    val sarvamPitch: Float
+) {
+    NONE("Natural", 1.0f, 1.0f, 1.05f, 0.0f),
+    NEWS_ANCHOR("News Anchor", 0.96f, 1.0f, 1.05f, -0.05f),
+    DEEP_CINEMATIC("Deep Cinematic", 0.84f, 0.94f, 0.95f, -0.22f),
+    ENERGETIC_YOUTH("Energetic Youth", 1.06f, 1.12f, 1.15f, 0.08f),
+    COMEDY("Comedy Pop", 1.14f, 1.14f, 1.18f, 0.16f);
+
+    companion object {
+        fun safeValueOf(raw: String?): VoiceChangerPreset =
+            entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
 enum class MusicTrack(val label: String, val bpm: Int, val mood: String) {
     NONE("No Music", 0, "Voice only"),
-    BREAKING_PULSE("Breaking Pulse", 118, "Urgent news"),
-    TECH_AMBIENT("Tech Horizon", 96, "Sleek ambient"),
-    CINEMATIC_RISE("Editorial Rise", 84, "Deep chords"),
-    ENERGETIC_BEAT("Fast Bullet", 128, "Energetic");
+    BREAKING_PULSE("Breaking News Beat", 118, "Urgent news • 100% Copyright-Free"),
+    TECH_AMBIENT("Lo-Fi Explain", 92, "Calm explainer • 100% Copyright-Free"),
+    CINEMATIC_RISE("Dramatic Cinema", 84, "Deep chords • 100% Copyright-Free"),
+    ENERGETIC_BEAT("Funny & Viral SFX", 128, "Upbeat meme • 100% Copyright-Free");
 
     companion object {
         fun safeValueOf(raw: String?): MusicTrack =
@@ -139,7 +170,7 @@ enum class YouTubeFormat(
         targetWidth = 1080,
         targetHeight = 1920,
         fileSuffix = "shorts_9x16",
-        description = "Vertical full-screen short (under 60s)"
+        description = "Vertical full-screen short (1080×1920)"
     ),
     LANDSCAPE_16_9(
         displayName = "YouTube Video",
@@ -147,7 +178,7 @@ enum class YouTubeFormat(
         targetWidth = 1920,
         targetHeight = 1080,
         fileSuffix = "youtube_16x9",
-        description = "Standard widescreen broadcast layout"
+        description = "Standard widescreen broadcast layout (1920×1080)"
     ),
     SQUARE_1_1(
         displayName = "Community Square",
@@ -174,9 +205,9 @@ enum class YouTubeFormat(
 
 enum class NewsTemplate(val label: String, val subtitle: String, val accentHex: Long) {
     BREAKING_RED_BANNER("Breaking Red Banner", "Bold red header • Ticker", 0xFFFF3B30),
-    MINIMAL_TECH_DARK("Minimal Tech Dark", "Glass card • Cyan bar", 0xFF00C2D1),
+    MINIMAL_TECH_DARK("Minimal Tech Dark", "Glass card • Cyan bar", 0xFF00E5FF),
     SPORTS_PULSE("Sports Pulse", "Diagonal accent • Energetic", 0xFFFFB020),
-    DAILY_DIGEST_CLEAN("Daily Digest Clean", "Editorial warm split", 0xFFE5C07B);
+    DAILY_DIGEST_CLEAN("Daily Digest Clean", "Editorial warm split", 0xFF7C3AED);
 
     companion object {
         fun safeValueOf(raw: String?): NewsTemplate =
@@ -255,7 +286,14 @@ data class VideoEditConfig(
     val overlayOpacity: Double = 0.35,
     val introBumperEnabled: Boolean = true,
     val outroBumperEnabled: Boolean = true,
-    val showSourceCredit: Boolean = true
+    val showSourceCredit: Boolean = true,
+    val photoFitMode: String = PhotoFitMode.FULL_FILL.name,
+    val photoZoom: Double = 1.0,
+    val photoPanX: Double = 0.0,
+    val photoPanY: Double = 0.0,
+    val vignetteStrength: Double = 0.35,
+    val voiceChangerPreset: String = VoiceChangerPreset.NONE.name,
+    val activeLayoutId: String = ""
 ) {
     val layoutEnum: VideoLayoutStyle get() = VideoLayoutStyle.safeValueOf(layoutStyle)
     val templateEnum: NewsTemplate get() = NewsTemplate.safeValueOf(templatePreset)
@@ -265,6 +303,8 @@ data class VideoEditConfig(
     val filterEnum: ColorFilterPreset get() = ColorFilterPreset.safeValueOf(colorFilter)
     val accentColorEnum: CaptionAccentColor get() = CaptionAccentColor.safeValueOf(captionAccentColor)
     val musicEnum: MusicTrack get() = MusicTrack.safeValueOf(musicTrack)
+    val photoFitEnum: PhotoFitMode get() = PhotoFitMode.safeValueOf(photoFitMode)
+    val voiceChangerEnum: VoiceChangerPreset get() = VoiceChangerPreset.safeValueOf(voiceChangerPreset)
     val slideshowImageList: List<String>
         get() = slideshowImagesCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(5)
 
@@ -311,7 +351,14 @@ data class VideoEditConfig(
         "overlayOpacity" to overlayOpacity.coerceIn(0.0, 0.85),
         "introBumperEnabled" to introBumperEnabled,
         "outroBumperEnabled" to outroBumperEnabled,
-        "showSourceCredit" to showSourceCredit
+        "showSourceCredit" to showSourceCredit,
+        "photoFitMode" to photoFitMode,
+        "photoZoom" to photoZoom.coerceIn(1.0, 2.0),
+        "photoPanX" to photoPanX.coerceIn(-1.0, 1.0),
+        "photoPanY" to photoPanY.coerceIn(-1.0, 1.0),
+        "vignetteStrength" to vignetteStrength.coerceIn(0.0, 0.9),
+        "voiceChangerPreset" to voiceChangerPreset,
+        "activeLayoutId" to activeLayoutId.take(64)
     )
 }
 

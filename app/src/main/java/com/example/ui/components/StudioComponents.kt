@@ -24,16 +24,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -46,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +63,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.foundation.clickable
 import androidx.core.content.res.ResourcesCompat
 import coil.compose.AsyncImage
 import com.example.R
@@ -66,6 +73,7 @@ import com.example.data.CaptionFontStyle
 import com.example.data.CaptionPosition
 import com.example.data.ImagePositionMode
 import com.example.data.MotionGraphicsRenderer
+import com.example.data.PhotoFitMode
 import com.example.data.PresentationSlide
 import com.example.data.PresentationSlideEngine
 import com.example.data.ProjectWorkspaceData
@@ -286,7 +294,8 @@ fun VideoFramePreview(
     isPlaying: Boolean,
     previewProgress: Float,
     modifier: Modifier = Modifier,
-    workspace: ProjectWorkspaceData? = null
+    workspace: ProjectWorkspaceData? = null,
+    onPickPhoto: (() -> Unit)? = null
 ) {
     val cfg = short.editConfig
     val accent = Color(cfg.accentColorEnum.hex)
@@ -330,13 +339,24 @@ fun VideoFramePreview(
     val segProg = if (activeSeg != null) ((simTimeMs - activeSeg.startMs).toFloat() / segDur).coerceIn(0f, 1f) else 1f
     val animT = if (isPlaying) (segProg / 0.25f).coerceIn(0f, 1f) else 1f
 
-    val bgScale = when (cfg.motionEnum) {
-        SceneMotion.KEN_BURNS_ZOOM -> 1f + 0.12f * previewProgress
-        SceneMotion.PAN_DRIFT -> 1.12f
-        SceneMotion.PULSE_BEATS -> 1.03f + 0.04f * abs(sin(simTimeMs / 400.0)).toFloat()
-        SceneMotion.STATIC_CLEAN -> 1f
+    val motionZoom = when (cfg.photoFitEnum) {
+        PhotoFitMode.KEN_BURNS -> 1.04f + 0.16f * previewProgress
+        else -> when (cfg.motionEnum) {
+            SceneMotion.KEN_BURNS_ZOOM -> 1f + 0.10f * previewProgress
+            SceneMotion.PAN_DRIFT -> 1.10f
+            SceneMotion.PULSE_BEATS -> 1.03f + 0.04f * abs(sin(simTimeMs / 400.0)).toFloat()
+            SceneMotion.STATIC_CLEAN -> 1f
+        }
     }
-    val bgOffsetX = if (cfg.motionEnum == SceneMotion.PAN_DRIFT) (-18f + 36f * previewProgress) else 0f
+    val bgScale = (motionZoom * cfg.photoZoom.toFloat().coerceIn(1.0f, 2.0f)).coerceIn(1.0f, 2.4f)
+    val motionPanX = when {
+        cfg.photoFitEnum == PhotoFitMode.KEN_BURNS -> -24f + 48f * previewProgress
+        cfg.motionEnum == SceneMotion.PAN_DRIFT -> -18f + 36f * previewProgress
+        else -> 0f
+    }
+    val bgOffsetX = motionPanX + (cfg.photoPanX.toFloat().coerceIn(-1f, 1f) * 120f)
+    val bgOffsetY = cfg.photoPanY.toFloat().coerceIn(-1f, 1f) * 120f
+    val vignette = cfg.vignetteStrength.toFloat().coerceIn(0f, 0.9f)
 
     val displayCaption = if (activeSeg != null) {
         when (cfg.animationEnum) {
@@ -436,33 +456,129 @@ fun VideoFramePreview(
     }
     val overlayAlpha = cfg.overlayOpacity.toFloat().coerceIn(0.15f, 1f)
 
+    // Full-bleed edge-to-edge rectangular canvas (0.dp radius, zero circular photos)
     Box(
         modifier = modifier
             .aspectRatio(ratio)
-            .clip(RoundedCornerShape(18.dp))
+            .clipToBounds()
             .background(StudioObsidian)
-            .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         androidx.compose.animation.Crossfade(
             targetState = activeBgModel,
             animationSpec = tween(durationMillis = 550),
             label = "slideshow_crossfade"
         ) { model ->
-            AsyncImage(
-                model = model,
-                contentDescription = "News video background preview",
-                placeholder = previewPainter,
-                error = painterResource(bgRes),
-                contentScale = ContentScale.Crop,
-                colorFilter = colorGradeFilter,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = bgScale
-                        scaleY = bgScale
-                        translationX = bgOffsetX
+            when (cfg.photoFitEnum) {
+                PhotoFitMode.SMART_FIT -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Blurred full-bleed backdrop
+                        AsyncImage(
+                            model = model,
+                            contentDescription = null,
+                            placeholder = previewPainter,
+                            error = painterResource(bgRes),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(22.dp)
+                                .alpha(0.65f)
+                        )
+                        // Sharp centered rectangular photo
+                        AsyncImage(
+                            model = model,
+                            contentDescription = "News video photo preview",
+                            placeholder = previewPainter,
+                            error = painterResource(bgRes),
+                            contentScale = ContentScale.Fit,
+                            colorFilter = colorGradeFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = bgScale
+                                    scaleY = bgScale
+                                    translationX = bgOffsetX
+                                    translationY = bgOffsetY
+                                }
+                        )
                     }
-            )
+                }
+                PhotoFitMode.SPLIT_SCREEN -> {
+                    if (format == YouTubeFormat.LANDSCAPE_16_9) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = "Split screen news photo",
+                                placeholder = previewPainter,
+                                error = painterResource(bgRes),
+                                contentScale = ContentScale.Crop,
+                                colorFilter = colorGradeFilter,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .clipToBounds()
+                                    .graphicsLayer {
+                                        scaleX = bgScale
+                                        scaleY = bgScale
+                                        translationX = bgOffsetX
+                                        translationY = bgOffsetY
+                                    }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .background(Color(0xFF0E1522))
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = "Split screen news photo",
+                                placeholder = previewPainter,
+                                error = painterResource(bgRes),
+                                contentScale = ContentScale.Crop,
+                                colorFilter = colorGradeFilter,
+                                modifier = Modifier
+                                    .weight(1.05f)
+                                    .fillMaxWidth()
+                                    .clipToBounds()
+                                    .graphicsLayer {
+                                        scaleX = bgScale
+                                        scaleY = bgScale
+                                        translationX = bgOffsetX
+                                        translationY = bgOffsetY
+                                    }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF0E1522))
+                            )
+                        }
+                    }
+                }
+                PhotoFitMode.FULL_FILL, PhotoFitMode.KEN_BURNS -> {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = "Full-bleed news video photo",
+                        placeholder = previewPainter,
+                        error = painterResource(bgRes),
+                        contentScale = ContentScale.Crop,
+                        colorFilter = colorGradeFilter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = bgScale
+                                scaleY = bgScale
+                                translationX = bgOffsetX
+                                translationY = bgOffsetY
+                            }
+                    )
+                }
+            }
         }
 
         val filterOverlay = when (cfg.filterEnum) {
@@ -473,15 +589,16 @@ fun VideoFramePreview(
             com.example.data.ColorFilterPreset.NONE -> Color.Transparent
         }
 
+        val effectiveVignette = (overlayAlpha * 0.55f + vignette * 0.65f).coerceIn(0.15f, 0.95f)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = (0.68f * overlayAlpha).coerceIn(0.15f, 0.9f)),
-                            Color.Black.copy(alpha = (0.35f * overlayAlpha).coerceIn(0.08f, 0.7f)),
-                            Color.Black.copy(alpha = (0.85f * overlayAlpha).coerceIn(0.25f, 0.95f))
+                            Color.Black.copy(alpha = (0.72f * effectiveVignette).coerceIn(0.15f, 0.92f)),
+                            Color.Black.copy(alpha = (0.30f * effectiveVignette).coerceIn(0.05f, 0.65f)),
+                            Color.Black.copy(alpha = (0.88f * effectiveVignette).coerceIn(0.25f, 0.95f))
                         )
                     )
                 )
@@ -528,8 +645,8 @@ fun VideoFramePreview(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(20.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, InkPrimary.copy(alpha = 0.6f), CircleShape)
+                            .clip(RoundedCornerShape(3.dp))
+                            .border(1.dp, InkPrimary.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
                     )
                 }
                 Text(
@@ -943,8 +1060,7 @@ fun VideoFramePreview(
                     .fillMaxSize()
                     .border(
                         width = 1.dp,
-                        color = VoiceCyan.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(18.dp)
+                        color = VoiceCyan.copy(alpha = 0.7f)
                     )
             ) {
                 // Right rail UI overlap guide (Like/Comment/Share buttons)
@@ -959,9 +1075,9 @@ fun VideoFramePreview(
                         Box(
                             modifier = Modifier
                                 .size(22.dp)
-                                .clip(CircleShape)
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(Color.White.copy(alpha = 0.22f))
-                                .border(1.dp, VoiceCyan.copy(alpha = 0.6f), CircleShape),
+                                .border(1.dp, VoiceCyan.copy(alpha = 0.6f), RoundedCornerShape(4.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(text = glyph, fontSize = 9.sp)
@@ -987,7 +1103,39 @@ fun VideoFramePreview(
             }
         }
 
-        if (!short.localVoiceoverReady && !cfg.showSafeZones) {
+        // Prominent Add Full Photo button on monitor
+        if (onPickPhoto != null) {
+            Surface(
+                color = StudioObsidian.copy(alpha = 0.84f),
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.8f)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = if (cfg.showTickerBar) 32.dp else 10.dp)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onPickPhoto)
+                    .testTag("preview_add_full_photo_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AddPhotoAlternate,
+                        contentDescription = "Add Full Photo",
+                        tint = VoiceCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Add Full Photo",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VoiceCyan,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        } else if (!short.localVoiceoverReady && !cfg.showSafeZones) {
             Surface(
                 color = StudioObsidian.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(6.dp),

@@ -99,12 +99,16 @@ fun SettingsScreen(
     onRejectAccessRequest: (AccessRequest) -> Unit,
     onDeleteAccessRequest: (AccessRequest) -> Unit,
     onSignOut: () -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    sarvamUserKey: String = "",
+    sarvamKeyConfigured: Boolean = false,
+    onSaveSarvamKey: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     var handleInput by remember(brandKit.channelHandle) { mutableStateOf(brandKit.channelHandle) }
     var badgeInput by remember(brandKit.defaultBadgeText) { mutableStateOf(brandKit.defaultBadgeText) }
+    var sarvamKeyInput by remember(sarvamUserKey) { mutableStateOf(sarvamUserKey) }
 
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -304,6 +308,61 @@ fun SettingsScreen(
                     onReject = onRejectAccessRequest,
                     onDelete = onDeleteAccessRequest
                 )
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Sarvam AI Bulbul v4 Voice Key", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (sarvamKeyConfigured) {
+                            "Configured for Tamil & Indian English bulbul:v4-flash 48kHz broadcast voices"
+                        } else {
+                            "Optional override key stored privately on this device (also reads SARVAM_API_KEY secret)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (sarvamKeyConfigured) StudioGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = sarvamKeyInput,
+                        onValueChange = { sarvamKeyInput = it },
+                        label = { Text("Sarvam AI Subscription Key") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_sarvam_key_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                sarvamKeyInput = ""
+                                onSaveSarvamKey("")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Clear Key")
+                        }
+                        Button(
+                            onClick = { onSaveSarvamKey(sarvamKeyInput.trim()) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_save_sarvam_key_button")
+                        ) {
+                            Text("Save Sarvam Key")
+                        }
+                    }
+                }
             }
         }
 

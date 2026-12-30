@@ -4,6 +4,7 @@ import java.util.Locale
 
 enum class VoiceProviderEngine(val displayName: String, val badge: String) {
     CUSTOM_CLONE_SERVER("My Cloned Voice Server", "CLONE"),
+    SARVAM_BULBUL("Sarvam AI Bulbul v4-flash", "SARVAM"),
     GEMINI_AUDIO("Gemini Expressive TTS", "GEMINI"),
     ON_DEVICE_NEURAL("On-Device Neural TTS", "DEVICE")
 }
@@ -42,7 +43,8 @@ data class NeuralVoiceOption(
     val deviceRate: Float,
     val previewSampleEn: String,
     val previewSampleTa: String,
-    val directorProfile: String = "Natural warm human broadcast speaker with expressive cadence and realistic breathing."
+    val directorProfile: String = "Natural warm human broadcast speaker with expressive cadence and realistic breathing.",
+    val sarvamSpeakerId: String = "abhilash"
 )
 
 data class DialogueLine(
@@ -140,7 +142,8 @@ object NeuralVoiceCatalog {
             deviceRate = 1.08f,
             previewSampleEn = "Breaking update from Chennai! Here is the big IPL story you need right now.",
             previewSampleTa = "வணக்கம் சென்னை! இன்றைய முக்கிய விளையாட்டு செய்தி இதுதான்!",
-            directorProfile = "Energetic South Indian male TV sports and breaking-news anchor in his early 30s. Natural warm Chennai resonance, crisp diction, dynamic emphasis on key words."
+            directorProfile = "Energetic South Indian male TV sports and breaking-news anchor in his early 30s. Natural warm Chennai resonance, crisp diction, dynamic emphasis on key words.",
+            sarvamSpeakerId = "karthik"
         ),
         NeuralVoiceOption(
             id = "ananya_news",
@@ -157,7 +160,8 @@ object NeuralVoiceCatalog {
             deviceRate = 1.05f,
             previewSampleEn = "Good evening! Top five headlines from Tamil Nadu in the next sixty seconds.",
             previewSampleTa = "வணக்கம்! இன்றைய டாப் முக்கிய செய்திகளை வேகமாக பார்ப்போம்!",
-            directorProfile = "Confident, articulate South Indian female prime-time news anchor. Warm, clear, polished human intonation with natural micro-pauses between phrases."
+            directorProfile = "Confident, articulate South Indian female prime-time news anchor. Warm, clear, polished human intonation with natural micro-pauses between phrases.",
+            sarvamSpeakerId = "anushka"
         ),
         NeuralVoiceOption(
             id = "master_karun",

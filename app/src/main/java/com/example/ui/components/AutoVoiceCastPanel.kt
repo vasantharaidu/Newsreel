@@ -121,7 +121,8 @@ fun AutoVoiceCastPanel(
     var showSkitEditor by remember { mutableStateOf(false) }
 
     val activeEngineColor = when (engineStatus.activeEngine) {
-        VoiceProviderEngine.CUSTOM_CLONE_SERVER -> VoiceCyan
+        VoiceProviderEngine.CUSTOM_CLONE_SERVER,
+        VoiceProviderEngine.SARVAM_BULBUL -> VoiceCyan
         VoiceProviderEngine.GEMINI_AUDIO -> CaptionAmber
         VoiceProviderEngine.ON_DEVICE_NEURAL -> MaterialTheme.colorScheme.secondary
     }

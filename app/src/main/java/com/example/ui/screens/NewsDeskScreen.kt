@@ -83,6 +83,7 @@ import com.example.data.CustomPresentationStyle
 import com.example.data.NewsArticle
 import com.example.data.NewsCategoryFilter
 import com.example.data.NewsLanguage
+import com.example.data.NewsSourceFilter
 import com.example.data.PresentationStyle
 import com.example.data.ResearchBrief
 import com.example.data.ShortsLengthPreset
@@ -111,6 +112,7 @@ fun NewsDeskScreen(
     newsState: UiState<List<NewsArticle>>,
     selectedLanguage: NewsLanguage,
     selectedCategoryFilter: NewsCategoryFilter,
+    selectedSourceFilter: NewsSourceFilter = NewsSourceFilter.ALL,
     isGenerating: Boolean,
     isResearching: Boolean,
     isImportingSource: Boolean,
@@ -120,6 +122,7 @@ fun NewsDeskScreen(
     channelHandle: String,
     onLanguageChange: (NewsLanguage) -> Unit,
     onSelectCategoryFilter: (NewsCategoryFilter) -> Unit,
+    onSelectSourceFilter: (NewsSourceFilter) -> Unit = {},
     onSearchNews: (String) -> Unit,
     onImportUrl: (String) -> Unit,
     onImportDocument: (Uri) -> Unit,
@@ -387,6 +390,26 @@ fun NewsDeskScreen(
                             ),
                             modifier = Modifier.testTag("trend_sort_toggle_chip")
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NewsSourceFilter.entries.forEach { src ->
+                            FilterChip(
+                                selected = selectedSourceFilter == src,
+                                onClick = { onSelectSourceFilter(src) },
+                                label = { Text(src.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VoiceCyan,
+                                    selectedLabelColor = Color(0xFF04141A)
+                                ),
+                                modifier = Modifier.testTag("source_chip_${src.name.lowercase()}")
+                            )
+                        }
                     }
 
                     Row(
@@ -1061,8 +1084,7 @@ private fun NewsArticleCard(
                     error = fallbackPainter,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(width = 76.dp, height = 84.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(width = 84.dp, height = 84.dp)
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -1119,8 +1141,8 @@ private fun NewsArticleCard(
                     Text(
                         text = when {
                             isBilingualTwin -> "Make TA+EN"
-                            selectedMode != VideoFormatMode.SHORT -> "Make $selectedLengthLabel"
-                            else -> "Create Video"
+                            selectedMode != VideoFormatMode.SHORT -> "Use Story ($selectedLengthLabel)"
+                            else -> "Use Story + Photo"
                         },
                         style = MaterialTheme.typography.labelLarge
                     )
