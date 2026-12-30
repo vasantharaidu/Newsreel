@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
@@ -12,10 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -32,7 +37,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +53,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.example.R
 import com.example.data.AppWorkspaceSettings
 import com.example.data.ShortProject
@@ -55,6 +68,8 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.StudioGreen
 import com.example.ui.theme.VoiceCyan
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,8 +95,10 @@ fun ExportPublishModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
@@ -106,7 +123,7 @@ fun ExportPublishModal(
                 val tamilTf = remember(context, bodyTf) {
                     runCatching { ResourcesCompat.getFont(context, R.font.noto_sans_tamil) }.getOrNull() ?: bodyTf
                 }
-                val subjectBmp = remember(thumbnailConfig.subjectImageFileName, short.editConfig.customImageFileName) {
+                val localBmp = remember(thumbnailConfig.subjectImageFileName, short.editConfig.customImageFileName) {
                     val imagesDir = File(context.filesDir, "images")
                     val name = thumbnailConfig.subjectImageFileName.ifBlank { short.editConfig.customImageFileName }
                     val f = name.takeIf { it.isNotBlank() }?.let { File(imagesDir, File(it).name) }
@@ -114,16 +131,53 @@ fun ExportPublishModal(
                         runCatching { BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 }) }.getOrNull()
                     } else null
                 }
+                var remoteOrPresetBmp by remember(short.id, short.sourceImageUrl, short.backgroundPreset) {
+                    mutableStateOf<Bitmap?>(null)
+                }
+                LaunchedEffect(localBmp, short.sourceImageUrl, short.backgroundPreset) {
+                    if (localBmp == null) {
+                        val remoteUrl = short.sourceImageUrl.trim()
+                        val loaded = if (remoteUrl.startsWith("http", ignoreCase = true)) {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val req = ImageRequest.Builder(context)
+                                        .data(remoteUrl)
+                                        .allowHardware(false)
+                                        .build()
+                                    val res = context.imageLoader.execute(req)
+                                    (res as? SuccessResult)?.drawable?.toBitmap()
+                                }.getOrNull()
+                            }
+                        } else null
+                        remoteOrPresetBmp = loaded ?: withContext(Dispatchers.IO) {
+                            runCatching {
+                                BitmapFactory.decodeResource(
+                                    context.resources,
+                                    presetDrawableRes(short.presetEnum),
+                                    BitmapFactory.Options().apply { inSampleSize = 2 }
+                                )
+                            }.getOrNull()
+                        }
+                    }
+                }
+                val subjectBmp = localBmp ?: remoteOrPresetBmp
 
                 // Project Thumbnail Preview inside Modal
                 val isPortraitThumb = thumbnailConfig.aspectMode == "9:16"
                 Box(
                     modifier = Modifier
                         .then(
-                            if (isPortraitThumb) Modifier.fillMaxWidth(0.52f).align(Alignment.CenterHorizontally)
-                            else Modifier.fillMaxWidth()
+                            if (isPortraitThumb) {
+                                Modifier
+                                    .heightIn(max = 260.dp)
+                                    .aspectRatio(9f / 16f)
+                                    .align(Alignment.CenterHorizontally)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                            }
                         )
-                        .aspectRatio(if (isPortraitThumb) 9f / 16f else 16f / 9f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF0A0D14))
                 ) {
@@ -180,16 +234,21 @@ fun ExportPublishModal(
                         onDismiss()
                     },
                     enabled = !isExporting,
-                    colors = ButtonDefaults.buttonColors(containerColor = VoiceCyan, contentColor = Color(0xFF04141A)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VoiceCyan,
+                        contentColor = Color(0xFF04141A),
+                        disabledContainerColor = VoiceCyan.copy(alpha = 0.25f),
+                        disabledContentColor = VoiceCyan
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
                         .testTag("modal_render_mp4_button")
                 ) {
                     if (isExporting) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFF04141A), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = VoiceCyan, strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Rendering…")
+                        Text("Rendering Video MP4…", fontWeight = FontWeight.Bold, color = VoiceCyan)
                     } else {
                         Icon(Icons.Filled.VideoFile, contentDescription = null)
                         Spacer(Modifier.width(8.dp))

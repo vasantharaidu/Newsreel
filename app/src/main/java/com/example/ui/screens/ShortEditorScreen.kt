@@ -489,9 +489,7 @@ fun ShortEditorScreen(
                     modifier = if (previewFormat == YouTubeFormat.LANDSCAPE_16_9) {
                         Modifier.fillMaxWidth()
                     } else {
-                        Modifier
-                            .heightIn(max = 290.dp)
-                            .fillMaxWidth(if (previewFormat == YouTubeFormat.SHORTS_9_16) 0.54f else 0.70f)
+                        Modifier.heightIn(max = 275.dp)
                     }
                 )
             }

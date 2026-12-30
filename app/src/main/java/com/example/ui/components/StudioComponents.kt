@@ -459,7 +459,7 @@ fun VideoFramePreview(
     // Full-bleed edge-to-edge rectangular canvas (0.dp radius, zero circular photos)
     Box(
         modifier = modifier
-            .aspectRatio(ratio)
+            .aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f)
             .clipToBounds()
             .background(StudioObsidian)
             .border(1.dp, MaterialTheme.colorScheme.outline)

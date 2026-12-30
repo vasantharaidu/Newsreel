@@ -1,8 +1,10 @@
 package com.example
 
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -10,7 +12,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,15 +23,22 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,12 +65,10 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
@@ -72,6 +81,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +92,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -162,12 +173,36 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         CrashReporter.install(applicationContext)
         configureAppCheck(this, intent)
-        enableEdgeToEdge()
-
         val initialSettings = StudioWorkspaceStore(applicationContext).loadSettings()
+        enableEdgeToEdge(
+            statusBarStyle = if (initialSettings.darkThemeEnabled) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+            navigationBarStyle = if (initialSettings.darkThemeEnabled) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            }
+        )
 
         setContent {
             var darkThemeEnabled by rememberSaveable { mutableStateOf(initialSettings.darkThemeEnabled) }
+            SideEffect {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkThemeEnabled) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkThemeEnabled) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                )
+            }
             NewsReelStudioTheme(darkTheme = darkThemeEnabled) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -471,59 +506,12 @@ private fun StudioMainShell(
             },
             bottomBar = {
                 if (!useRail && !showSettings && !showProjects) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        STUDIO_TABS.forEachIndexed { idx, tab ->
-                            val selected = selectedTab == idx
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { selectedTab = idx },
-                                icon = {
-                                    if (idx == 5 && viewModel.isAdminUser && pendingApprovalCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(containerColor = CaptionAmber) {
-                                                    Text("$pendingApprovalCount")
-                                                }
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Clip
-                                    )
-                                },
-                                alwaysShowLabel = true,
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color(0xFF04141A),
-                                    selectedTextColor = VoiceCyan,
-                                    unselectedIconColor = InkSecondary,
-                                    unselectedTextColor = InkSecondary,
-                                    indicatorColor = VoiceCyan
-                                ),
-                                modifier = Modifier.testTag(tab.testTag)
-                            )
-                        }
-                    }
+                    StudioMobileBottomDock(
+                        selectedTab = selectedTab,
+                        showAdminBadge = viewModel.isAdminUser && pendingApprovalCount > 0,
+                        pendingApprovalCount = pendingApprovalCount,
+                        onSelectTab = { selectedTab = it }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -1029,161 +1017,266 @@ private fun StudioProTopBar(
 
     Surface(
         color = StudioSurface,
-        border = BorderStroke(1.dp, StudioBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .clickable(onClick = onEditTitle)
-                        .testTag("top_bar_project_title")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onEditTitle)
+                            .testTag("top_bar_project_title")
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(
+                                text = activeShort?.title?.ifBlank { "Untitled Studio Project" } ?: "NewsReel Studio PRO",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (activeShort != null) "Tap to rename • ${activeFormat.targetWidth}×${activeFormat.targetHeight}" else "Pick a story on News",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = VoiceCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = StudioViolet.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, StudioViolet),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onToggleAspect)
+                            .testTag("top_bar_aspect_toggle")
+                    ) {
                         Text(
-                            text = activeShort?.title?.ifBlank { "Untitled Studio Project" } ?: "NewsReel Studio PRO",
-                            style = MaterialTheme.typography.titleSmall,
+                            text = activeFormat.ratioLabel,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = InkPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                         )
-                        Text(
-                            text = if (activeShort != null) "Tap to rename • ${activeFormat.targetWidth}×${activeFormat.targetHeight}" else "Pick a story on News",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = VoiceCyan,
-                            maxLines = 1
-                        )
+                    }
+
+                    Button(
+                        onClick = onOpenExportModal,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VoiceCyan,
+                            contentColor = Color(0xFF04141A)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 38.dp)
+                            .testTag("top_bar_export_button")
+                    ) {
+                        Icon(Icons.Filled.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Export", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
 
-                Surface(
-                    color = StudioViolet.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, StudioViolet),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clickable(onClick = onToggleAspect)
-                        .testTag("top_bar_aspect_toggle")
-                ) {
-                    Text(
-                        text = activeFormat.ratioLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = InkPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenThumbnailShortcut,
-                    modifier = Modifier.testTag("top_bar_thumb_shortcut")
-                ) {
-                    Icon(Icons.Filled.Palette, contentDescription = "AI Thumbnail Studio", tint = CaptionAmber, modifier = Modifier.size(20.dp))
-                }
-
-                IconButton(
-                    onClick = onOpenProjects,
-                    modifier = Modifier.testTag("top_bar_projects_button")
-                ) {
-                    Icon(Icons.Filled.FolderOpen, contentDescription = "Saved Projects", tint = InkPrimary, modifier = Modifier.size(20.dp))
-                }
-
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("top_bar_settings_button")
-                ) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Studio Settings", tint = InkPrimary, modifier = Modifier.size(20.dp))
-                }
-
-                Button(
-                    onClick = onOpenExportModal,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VoiceCyan,
-                        contentColor = Color(0xFF04141A)
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("top_bar_export_button")
-                ) {
-                    Icon(Icons.Filled.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Export", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = (if (isCopyrightSafe) StudioGreen else CaptionAmber).copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clickable(onClick = onOpenSeoStatus)
-                        .testTag("top_bar_copyright_pill")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Filled.VerifiedUser,
-                            contentDescription = "Copyright status",
-                            tint = if (isCopyrightSafe) StudioGreen else CaptionAmber,
-                            modifier = Modifier.size(12.dp)
+                        Surface(
+                            color = (if (isCopyrightSafe) StudioGreen else CaptionAmber).copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(onClick = onOpenSeoStatus)
+                                .testTag("top_bar_copyright_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.VerifiedUser,
+                                    contentDescription = "Copyright status",
+                                    tint = if (isCopyrightSafe) StudioGreen else CaptionAmber,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (isCopyrightSafe) "Copyright-Safe" else "Review Track",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    color = if (isCopyrightSafe) StudioGreen else CaptionAmber
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = VoiceCyan.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(onClick = onOpenSeoStatus)
+                                .testTag("top_bar_seo_pill")
+                        ) {
+                            Text(
+                                text = "SEO ${scorecard?.totalScore ?: 0}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                color = VoiceCyan,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        IconButton(
+                            onClick = onOpenThumbnailShortcut,
+                            modifier = Modifier.testTag("top_bar_thumb_shortcut")
+                        ) {
+                            Icon(Icons.Filled.Palette, contentDescription = "AI Thumbnail Studio", tint = CaptionAmber, modifier = Modifier.size(19.dp))
+                        }
+
+                        IconButton(
+                            onClick = onOpenProjects,
+                            modifier = Modifier.testTag("top_bar_projects_button")
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = "Saved Projects", tint = InkPrimary, modifier = Modifier.size(19.dp))
+                        }
+
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("top_bar_settings_button")
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = "Studio Settings", tint = InkPrimary, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = StudioBorder)
+        }
+    }
+}
+
+@Composable
+private fun StudioMobileBottomDock(
+    selectedTab: Int,
+    showAdminBadge: Boolean,
+    pendingApprovalCount: Int,
+    onSelectTab: (Int) -> Unit
+) {
+    Surface(
+        color = StudioSurface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 1.dp, color = StudioBorder)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
                         )
+                    )
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                STUDIO_TABS.forEachIndexed { idx, tab ->
+                    val selected = selectedTab == idx
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelectTab(idx) }
+                            .padding(vertical = 4.dp)
+                            .testTag(tab.testTag),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(24.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) VoiceCyan else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (idx == 5 && showAdminBadge) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(containerColor = CaptionAmber) {
+                                            Text("$pendingApprovalCount", fontSize = 9.sp)
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label,
+                                        tint = if (selected) Color(0xFF04141A) else InkSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) Color(0xFF04141A) else InkSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = if (isCopyrightSafe) "Copyright-Safe" else "Review Track",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = tab.label,
                             fontSize = 10.sp,
-                            color = if (isCopyrightSafe) StudioGreen else CaptionAmber
+                            lineHeight = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) VoiceCyan else InkSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-
-                Surface(
-                    color = VoiceCyan.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clickable(onClick = onOpenSeoStatus)
-                        .testTag("top_bar_seo_pill")
-                ) {
-                    Text(
-                        text = "SEO ${scorecard?.totalScore ?: 0}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = VoiceCyan,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
-                }
-
-                Text(
-                    text = if (activeFormat == YouTubeFormat.SHORTS_9_16) "Shorts 9:16" else "Full 16:9",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp,
-                    color = InkSecondary
-                )
             }
         }
     }

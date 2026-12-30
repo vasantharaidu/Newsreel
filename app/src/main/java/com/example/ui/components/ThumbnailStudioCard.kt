@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
@@ -10,11 +11,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +62,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.example.R
 import com.example.data.ShortProject
 import com.example.data.ThumbnailConfig
@@ -68,6 +77,8 @@ import com.example.ui.theme.StudioGreen
 import com.example.ui.theme.StudioViolet
 import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.scriptFontFamilyFor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private data class ThumbnailPalettePreset(
@@ -94,6 +105,7 @@ private val STROKE_OPTIONS = listOf(
     "Navy" to 0xFF0B1F3AL
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ThumbnailStudioCard(
     short: ShortProject,
@@ -140,7 +152,7 @@ fun ThumbnailStudioCard(
         runCatching { ResourcesCompat.getFont(context, R.font.noto_sans_tamil) }.getOrNull() ?: bodyTf
     }
 
-    val previewSubjectBmp = remember(
+    val localSubjectBmp = remember(
         thumbnailConfig.subjectImageFileName,
         short.editConfig.customImageFileName,
         short.editConfig.slideshowImagesCsv
@@ -157,6 +169,36 @@ fun ThumbnailStudioCard(
             runCatching { BitmapFactory.decodeFile(f.absolutePath, opts) }.getOrNull()
         } else null
     }
+    var fallbackSubjectBmp by remember(short.id, short.sourceImageUrl, short.backgroundPreset) {
+        mutableStateOf<Bitmap?>(null)
+    }
+    LaunchedEffect(localSubjectBmp, short.sourceImageUrl, short.backgroundPreset) {
+        if (localSubjectBmp == null) {
+            val remoteUrl = short.sourceImageUrl.trim()
+            val loaded = if (remoteUrl.startsWith("http", ignoreCase = true)) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val req = ImageRequest.Builder(context)
+                            .data(remoteUrl)
+                            .allowHardware(false)
+                            .build()
+                        val res = context.imageLoader.execute(req)
+                        (res as? SuccessResult)?.drawable?.toBitmap()
+                    }.getOrNull()
+                }
+            } else null
+            fallbackSubjectBmp = loaded ?: withContext(Dispatchers.IO) {
+                runCatching {
+                    BitmapFactory.decodeResource(
+                        context.resources,
+                        presetDrawableRes(short.presetEnum),
+                        BitmapFactory.Options().apply { inSampleSize = 2 }
+                    )
+                }.getOrNull()
+            }
+        }
+    }
+    val previewSubjectBmp = localSubjectBmp ?: fallbackSubjectBmp
 
     val previewFgBmp = remember(thumbnailConfig.foregroundImageFileName) {
         val imagesDir = File(context.filesDir, "images")
@@ -198,11 +240,11 @@ fun ThumbnailStudioCard(
                 }
             }
 
-            // Aspect Toggle + Gemini AI Auto-Generate
-            Row(
+            // Aspect Toggle + Gemini AI Auto-Generate (wraps cleanly on narrow mobile screens)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
                     selected = !isPortrait,
@@ -216,11 +258,15 @@ fun ThumbnailStudioCard(
                     label = { Text("9:16 (1080×1920)") },
                     modifier = Modifier.testTag("thumb_aspect_9_16")
                 )
-                Spacer(Modifier.weight(1f))
                 Button(
                     onClick = onAiAutoGenerate,
                     enabled = !isAiGenerating,
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioViolet, contentColor = InkPrimary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StudioViolet,
+                        contentColor = InkPrimary,
+                        disabledContainerColor = StudioViolet.copy(alpha = 0.4f),
+                        disabledContentColor = InkPrimary
+                    ),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("thumb_ai_autogenerate_button")
@@ -239,10 +285,17 @@ fun ThumbnailStudioCard(
             Box(
                 modifier = Modifier
                     .then(
-                        if (isPortrait) Modifier.fillMaxWidth(0.62f).align(Alignment.CenterHorizontally)
-                        else Modifier.fillMaxWidth()
+                        if (isPortrait) {
+                            Modifier
+                                .heightIn(max = 320.dp)
+                                .aspectRatio(9f / 16f)
+                                .align(Alignment.CenterHorizontally)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                        }
                     )
-                    .aspectRatio(if (isPortrait) 9f / 16f else 16f / 9f)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFF0A0D14))
             ) {
