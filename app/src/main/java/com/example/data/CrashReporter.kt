@@ -10,6 +10,7 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.ServerTimestamp
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,7 @@ data class CrashLogEntry(
     val message: String = "",
     val stackTrace: String = "",
     val threadName: String = "",
-    val isFatal: Boolean = true,
+    @get:PropertyName("isFatal") @field:PropertyName("isFatal") val isFatal: Boolean = true,
     val appVersionName: String = "",
     val appVersionCode: Long = 0L,
     val deviceManufacturer: String = "",
@@ -56,6 +57,13 @@ data class CrashLogEntry(
     val lastScreen: String = "",
     val lastAction: String = "",
     val occurredAtMs: Long = 0L,
+    val diagnosisCategory: String = "",
+    val diagnosisSummary: String = "",
+    val rectificationAction: String = "",
+    val rectificationStatus: String = "PENDING",
+    val autoTriggerSource: String = "",
+    val rectifiedAtMs: Long = 0L,
+    val autoRectified: Boolean = false,
     val uploadedToCloud: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -71,6 +79,10 @@ data class CrashLogEntry(
         appendLine("=== NewsReel Studio Crash Report ===")
         appendLine("Time: ${formattedTimestamp()}")
         appendLine("Type: ${if (isFatal) "FATAL CRASH" else "NON-FATAL ERROR"}")
+        appendLine("Status: $rectificationStatus (${autoTriggerSource.ifBlank { "LOCAL" }})")
+        if (diagnosisCategory.isNotBlank()) appendLine("Category: $diagnosisCategory")
+        if (diagnosisSummary.isNotBlank()) appendLine("Diagnosis: $diagnosisSummary")
+        if (rectificationAction.isNotBlank()) appendLine("Auto-Fix: $rectificationAction")
         appendLine("App: v$appVersionName (code $appVersionCode)")
         appendLine("Device: $deviceManufacturer $deviceModel (Android $androidRelease, API $sdkInt)")
         if (supportedAbis.isNotBlank()) appendLine("ABIs: $supportedAbis")
@@ -86,8 +98,9 @@ data class CrashLogEntry(
 
 /**
  * Captures uncaught crashes and non-fatal errors with full device/version/stack details,
- * writes them synchronously to internal storage before termination, and uploads pending
- * reports automatically to Firestore under users/{userId}/crash_logs/{crashId}.
+ * writes them synchronously to internal storage before termination, runs automatic
+ * self-healing diagnosis/rectification, and uploads ONLY crash diagnostics to Firestore
+ * under users/{userId}/crash_logs/{crashId}.
  */
 object CrashReporter {
 
@@ -159,6 +172,55 @@ object CrashReporter {
         runCatching { File(crashDir(context), PENDING_FILE).delete() }
     }
 
+    /**
+     * Runs an automatic diagnosis + rectification pass over any unrectified local crash
+     * records (e.g., fatal crashes captured right before termination).
+     */
+    fun runAutoRectificationPass(
+        context: Context,
+        triggerSource: String = CrashAutoRectifier.TRIGGER_STARTUP
+    ): Int {
+        val dir = crashDir(context)
+        val pendingFile = File(dir, PENDING_FILE)
+        val historyFile = File(dir, HISTORY_FILE)
+        val pending = readEntryList(pendingFile)
+        val history = readEntryList(historyFile)
+
+        var fixedCount = 0
+        val updatedById = mutableMapOf<String, CrashLogEntry>()
+
+        val updatedPending = pending.map { entry ->
+            if (!entry.autoRectified) {
+                fixedCount++
+                CrashAutoRectifier.diagnoseAndRectify(context, entry, triggerSource).also {
+                    updatedById[it.id] = it
+                }
+            } else {
+                entry
+            }
+        }
+        if (pending.isNotEmpty()) {
+            writeEntryList(pendingFile, updatedPending)
+        }
+
+        val updatedHistory = history.map { entry ->
+            val fromPending = updatedById[entry.id]
+            when {
+                fromPending != null -> fromPending.copy(uploadedToCloud = entry.uploadedToCloud)
+                !entry.autoRectified -> {
+                    fixedCount++
+                    CrashAutoRectifier.diagnoseAndRectify(context, entry, triggerSource)
+                        .copy(uploadedToCloud = entry.uploadedToCloud)
+                }
+                else -> entry
+            }
+        }
+        if (history.isNotEmpty()) {
+            writeEntryList(historyFile, updatedHistory)
+        }
+        return fixedCount
+    }
+
     fun observeCloudCrashLogs(db: FirebaseFirestore, userId: String): Flow<List<CrashLogEntry>> {
         return db.collection("users").document(userId).collection("crash_logs")
             .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -183,17 +245,28 @@ object CrashReporter {
     suspend fun uploadPendingCrashes(
         context: Context,
         db: FirebaseFirestore,
-        userId: String
+        userId: String,
+        triggerSource: String = CrashAutoRectifier.TRIGGER_STARTUP
     ): Result<Int> = withContext(Dispatchers.IO) {
         if (userId.isBlank()) return@withContext Result.success(0)
+        runAutoRectificationPass(context, triggerSource)
+
         val pendingFile = File(crashDir(context), PENDING_FILE)
         val pending = readEntryList(pendingFile)
         if (pending.isEmpty()) return@withContext Result.success(0)
 
         var uploadedCount = 0
         val remaining = mutableListOf<CrashLogEntry>()
+        val rectifiedMap = mutableMapOf<String, CrashLogEntry>()
 
-        for (entry in pending) {
+        for (rawEntry in pending) {
+            val entry = if (rawEntry.autoRectified) {
+                rawEntry
+            } else {
+                CrashAutoRectifier.diagnoseAndRectify(context, rawEntry, triggerSource)
+            }
+            rectifiedMap[entry.id] = entry
+
             try {
                 val docId = entry.id.ifBlank { UUID.randomUUID().toString() }
                     .replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -215,6 +288,13 @@ object CrashReporter {
                     "lastScreen" to entry.lastScreen.take(80),
                     "lastAction" to entry.lastAction.take(120),
                     "occurredAtMs" to entry.occurredAtMs.coerceAtLeast(0L),
+                    "diagnosisCategory" to entry.diagnosisCategory.take(60).ifBlank { "GENERAL" },
+                    "diagnosisSummary" to entry.diagnosisSummary.take(400),
+                    "rectificationAction" to entry.rectificationAction.take(400),
+                    "rectificationStatus" to entry.rectificationStatus.take(40).ifBlank { "AUTO_RECTIFIED" },
+                    "autoTriggerSource" to entry.autoTriggerSource.take(60).ifBlank { triggerSource },
+                    "rectifiedAtMs" to entry.rectifiedAtMs.coerceAtLeast(0L),
+                    "autoRectified" to entry.autoRectified,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -233,12 +313,52 @@ object CrashReporter {
         if (uploadedCount > 0) {
             val historyFile = File(crashDir(context), HISTORY_FILE)
             val uploadedIds = pending.map { it.id }.toSet() - remaining.map { it.id }.toSet()
-            val updatedHistory = readEntryList(historyFile).map {
-                if (it.id in uploadedIds) it.copy(uploadedToCloud = true) else it
+            val updatedHistory = readEntryList(historyFile).map { h ->
+                val resolved = rectifiedMap[h.id] ?: h
+                if (h.id in uploadedIds) resolved.copy(uploadedToCloud = true) else resolved
             }
             writeEntryList(historyFile, updatedHistory)
         }
         Result.success(uploadedCount)
+    }
+
+    /**
+     * Reconciles an existing Firestore crash log that has not yet been auto-rectified,
+     * executing self-healing locally and updating only the diagnosis/rectification fields.
+     */
+    suspend fun reconcileCloudCrashLog(
+        context: Context,
+        db: FirebaseFirestore,
+        userId: String,
+        entry: CrashLogEntry,
+        triggerSource: String = CrashAutoRectifier.TRIGGER_CLOUD_RECONCILE
+    ): Result<CrashLogEntry> = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || entry.id.isBlank()) {
+            return@withContext Result.success(entry)
+        }
+        val rectified = if (entry.autoRectified) {
+            entry
+        } else {
+            CrashAutoRectifier.diagnoseAndRectify(context, entry, triggerSource)
+        }
+        return@withContext runCatching {
+            val docId = rectified.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+            val updates = mapOf(
+                "diagnosisCategory" to rectified.diagnosisCategory.take(60).ifBlank { "GENERAL" },
+                "diagnosisSummary" to rectified.diagnosisSummary.take(400),
+                "rectificationAction" to rectified.rectificationAction.take(400),
+                "rectificationStatus" to rectified.rectificationStatus.take(40).ifBlank { "AUTO_RECTIFIED" },
+                "autoTriggerSource" to rectified.autoTriggerSource.take(60).ifBlank { triggerSource },
+                "rectifiedAtMs" to rectified.rectifiedAtMs.coerceAtLeast(0L),
+                "autoRectified" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(userId)
+                .collection("crash_logs").document(docId)
+                .update(updates)
+                .await()
+            rectified.copy(uploadedToCloud = true)
+        }
     }
 
     suspend fun clearCloudCrashLogs(db: FirebaseFirestore, userId: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -262,7 +382,7 @@ object CrashReporter {
         val stack = sw.toString().take(MAX_STACK_TRACE_LEN)
         val id = "crash_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
 
-        val entry = CrashLogEntry(
+        val baseEntry = CrashLogEntry(
             id = id,
             exceptionType = throwable::class.java.name,
             message = throwable.message.orEmpty().ifBlank { throwable.toString() }.take(1000),
@@ -281,6 +401,16 @@ object CrashReporter {
             occurredAtMs = System.currentTimeMillis(),
             uploadedToCloud = false
         )
+
+        val entry = if (!isFatal) {
+            CrashAutoRectifier.diagnoseAndRectify(
+                context = context,
+                entry = baseEntry,
+                triggerSource = CrashAutoRectifier.TRIGGER_NON_FATAL
+            )
+        } else {
+            baseEntry
+        }
 
         val dir = crashDir(context)
         val pendingFile = File(dir, PENDING_FILE)
@@ -320,6 +450,13 @@ object CrashReporter {
                             lastScreen = o.optString("lastScreen"),
                             lastAction = o.optString("lastAction"),
                             occurredAtMs = o.optLong("occurredAtMs", 0L),
+                            diagnosisCategory = o.optString("diagnosisCategory"),
+                            diagnosisSummary = o.optString("diagnosisSummary"),
+                            rectificationAction = o.optString("rectificationAction"),
+                            rectificationStatus = o.optString("rectificationStatus", "PENDING").ifBlank { "PENDING" },
+                            autoTriggerSource = o.optString("autoTriggerSource"),
+                            rectifiedAtMs = o.optLong("rectifiedAtMs", 0L),
+                            autoRectified = o.optBoolean("autoRectified", false),
                             uploadedToCloud = o.optBoolean("uploadedToCloud", false)
                         )
                     )
@@ -350,6 +487,13 @@ object CrashReporter {
                         put("lastScreen", e.lastScreen)
                         put("lastAction", e.lastAction)
                         put("occurredAtMs", e.occurredAtMs)
+                        put("diagnosisCategory", e.diagnosisCategory)
+                        put("diagnosisSummary", e.diagnosisSummary)
+                        put("rectificationAction", e.rectificationAction)
+                        put("rectificationStatus", e.rectificationStatus)
+                        put("autoTriggerSource", e.autoTriggerSource)
+                        put("rectifiedAtMs", e.rectifiedAtMs)
+                        put("autoRectified", e.autoRectified)
                         put("uploadedToCloud", e.uploadedToCloud)
                     }
                 )

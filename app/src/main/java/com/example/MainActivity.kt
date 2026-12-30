@@ -40,6 +40,9 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -615,32 +618,27 @@ private fun StudioMainShell(
                             )
 
                             2 -> Column(modifier = Modifier.fillMaxSize()) {
-                                Row(
+                                SingleChoiceSegmentedButtonRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
                                 ) {
-                                    FilterChip(
+                                    SegmentedButton(
                                         selected = studioSubTab == 0,
                                         onClick = { studioSubTab = 0 },
-                                        label = { Text("Script, Storyboard & Editor") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = Color.White
-                                        ),
+                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                                         modifier = Modifier.testTag("studio_subtab_editor")
-                                    )
-                                    FilterChip(
+                                    ) {
+                                        Text("Video Editor", maxLines = 1)
+                                    }
+                                    SegmentedButton(
                                         selected = studioSubTab == 1,
                                         onClick = { studioSubTab = 1 },
-                                        label = { Text("AI Voice Studio") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = Color.White
-                                        ),
+                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                                         modifier = Modifier.testTag("studio_subtab_voice")
-                                    )
+                                    ) {
+                                        Text("Voiceover", maxLines = 1)
+                                    }
                                 }
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                     val activeWorkspace = remember(activeShort?.id, workspaceById) {
@@ -771,7 +769,6 @@ private fun StudioMainShell(
                                         ?: ProjectWorkspaceData(shortId = "")
                                 }
                                 ExportHubScreen(
-                                    shortsState = shortsState,
                                     exportsState = exportsState,
                                     activeShort = activeShort,
                                     channelHandle = channelHandle,
@@ -780,8 +777,6 @@ private fun StudioMainShell(
                                     recentBundles = recentBundles,
                                     copyrightReport = copyrightReport,
                                     isCheckingCopyright = isCheckingCopyright,
-                                    onSelectShort = { id -> viewModel.selectActiveShort(id) },
-                                    onDeleteShort = viewModel::deleteShort,
                                     onExportFormats = viewModel::exportFormats,
                                     onRunCopyrightCheck = viewModel::runCopyrightCheck,
                                     onApplyCopyrightRewrite = viewModel::applyCopyrightRewrite,
@@ -792,9 +787,6 @@ private fun StudioMainShell(
                                         selectedTab = 2
                                         studioSubTab = 0
                                     },
-                                    brandKit = brandKit,
-                                    onSaveBrandKit = viewModel::saveBrandKit,
-                                    onImportBrandLogo = viewModel::importBrandLogoFromUri,
                                     youTubeUploadService = viewModel.youTubeUploadService,
                                     youTubeChannel = youTubeChannel,
                                     isUploadingToYouTube = isUploadingToYouTube,
@@ -805,7 +797,6 @@ private fun StudioMainShell(
                                     onYouTubeAuthError = viewModel::reportYouTubeAuthError,
                                     onDisconnectYouTube = viewModel::disconnectYouTube,
                                     onUploadToYouTube = viewModel::uploadShortToYouTube,
-                                    onSaveChannelHandle = viewModel::saveChannelHandle,
                                     workspaceSettings = workspaceSettings,
                                     activeWorkspace = hubWorkspace,
                                     isGeneratingThumbnail = isGeneratingThumbnail,
@@ -824,29 +815,7 @@ private fun StudioMainShell(
                                     onDeleteCalendarEntry = viewModel::deleteCalendarEntry,
                                     onAddAbExperiment = viewModel::addAbExperiment,
                                     onSetAbWinner = viewModel::setAbExperimentWinner,
-                                    syncAccountState = syncAccountState,
-                                    onConnectSeparateSyncAccount = {
-                                        val activity = context.findActivity()
-                                        if (activity != null) viewModel.connectSeparateSyncAccount(activity, credentialManager)
-                                        else viewModel.showToast("Unable to launch Google account picker right now.")
-                                    },
-                                    onUseSameSyncAccount = viewModel::useSameGoogleAccountForSync,
-                                    onSyncAllProjectsNow = viewModel::syncAllProjectsNow,
-                                    onCheckForUpdate = { viewModel.checkForAppUpdate(openDialogEvenIfUpToDate = true) },
-                                    crashLogs = crashLogs,
-                                    pendingCrashCount = pendingCrashCount,
-                                    isUploadingCrashes = isUploadingCrashes,
-                                    onUploadPendingCrashes = { viewModel.syncPendingCrashLogs(silent = false) },
-                                    onClearCrashLogs = viewModel::clearAllCrashLogs,
-                                    isAdminUser = viewModel.isAdminUser,
-                                    accessRequests = accessRequests,
-                                    onApproveAccessRequest = viewModel::approveAccessRequest,
-                                    onRejectAccessRequest = viewModel::rejectAccessRequest,
-                                    onDeleteAccessRequest = viewModel::deleteAccessRequest,
-                                    onSignOut = {
-                                        viewModel.stopAllAudio()
-                                        signOutUser(credentialManager, scope)
-                                    },
+                                    onOpenSettings = { showSettings = true },
                                     onNotify = viewModel::showToast
                                 )
                             }

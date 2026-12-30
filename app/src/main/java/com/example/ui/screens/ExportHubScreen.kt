@@ -12,12 +12,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,34 +24,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MusicOff
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
@@ -88,51 +79,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.heightIn
 import androidx.core.content.FileProvider
-import coil.compose.AsyncImage
 import com.example.data.AbExperiment
-import com.example.data.AccessRequest
 import com.example.data.AppWorkspaceSettings
 import com.example.data.AutomationExportHelper
-import com.example.data.BrandKitDefaults
-import com.example.data.CaptionAccentColor
 import com.example.data.ContentCalendarEntry
 import com.example.data.CopyrightReport
-import com.example.data.CrashLogEntry
 import com.example.data.ExportRecord
-import com.example.data.MusicTrack
-import com.example.data.NewsTemplate
 import com.example.data.ProjectWorkspaceData
 import com.example.data.RenderedBundle
 import com.example.data.RetentionScorecard
-import com.example.BuildConfig
 import com.example.data.ShortProject
-import com.example.data.SyncAccountState
 import com.example.data.ThumbnailConfig
 import com.example.data.UiState
+import com.example.data.YOUTUBE_READONLY_SCOPE
+import com.example.data.YOUTUBE_UPLOAD_SCOPE
 import com.example.data.YouTubeChannelAnalytics
 import com.example.data.YouTubeChannelInfo
 import com.example.data.YouTubeFormat
 import com.example.data.YouTubeTrendEngine
-import com.example.data.YOUTUBE_READONLY_SCOPE
-import com.example.data.YOUTUBE_UPLOAD_SCOPE
 import com.example.data.YouTubeUploadResult
 import com.example.data.YouTubeUploadService
 import com.example.data.YouTubeVideoRenderer
 import com.example.data.findActivity
-import com.example.ui.components.AccessApprovalAdminCard
 import com.example.ui.components.ChannelAnalyticsAndYppCard
 import com.example.ui.components.ContentCalendarAndAbCard
-import com.example.ui.components.CrashDiagnosticsCard
 import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.ThumbnailStudioCard
@@ -141,11 +118,9 @@ import com.example.ui.theme.CaptionAmber
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.StudioGreen
 import com.example.ui.theme.VoiceCyan
-import com.example.ui.theme.scriptFontFamilyFor
 
 @Composable
 fun ExportHubScreen(
-    shortsState: UiState<List<ShortProject>>,
     exportsState: UiState<List<ExportRecord>>,
     activeShort: ShortProject?,
     channelHandle: String,
@@ -154,17 +129,12 @@ fun ExportHubScreen(
     recentBundles: List<RenderedBundle>,
     copyrightReport: CopyrightReport?,
     isCheckingCopyright: Boolean,
-    onSelectShort: (String) -> Unit,
-    onDeleteShort: (String) -> Unit,
     onExportFormats: (ShortProject, List<YouTubeFormat>) -> Unit,
     onRunCopyrightCheck: (ShortProject) -> Unit,
     onApplyCopyrightRewrite: (ShortProject, CopyrightReport) -> Unit,
     onSwitchToRoyaltyFreeMusic: (ShortProject) -> Unit,
     onApplyTrendOptimization: (ShortProject, RetentionScorecard) -> Unit,
     onEditScriptManually: (String) -> Unit,
-    brandKit: BrandKitDefaults,
-    onSaveBrandKit: (BrandKitDefaults) -> Unit,
-    onImportBrandLogo: (Uri, (String) -> Unit) -> Unit,
     youTubeUploadService: YouTubeUploadService,
     youTubeChannel: YouTubeChannelInfo?,
     isUploadingToYouTube: Boolean,
@@ -175,7 +145,6 @@ fun ExportHubScreen(
     onYouTubeAuthError: (String, Throwable?) -> Unit = { _, _ -> },
     onDisconnectYouTube: () -> Unit,
     onUploadToYouTube: (ShortProject, String, String?, Boolean, Boolean) -> Unit,
-    onSaveChannelHandle: (String) -> Unit,
     workspaceSettings: AppWorkspaceSettings = AppWorkspaceSettings(),
     activeWorkspace: ProjectWorkspaceData = ProjectWorkspaceData(shortId = ""),
     isGeneratingThumbnail: Boolean = false,
@@ -194,28 +163,13 @@ fun ExportHubScreen(
     onDeleteCalendarEntry: (String) -> Unit = {},
     onAddAbExperiment: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onSetAbWinner: (String, String) -> Unit = { _, _ -> },
-    syncAccountState: SyncAccountState,
-    onConnectSeparateSyncAccount: () -> Unit,
-    onUseSameSyncAccount: () -> Unit,
-    onSyncAllProjectsNow: () -> Unit,
-    onCheckForUpdate: () -> Unit,
-    crashLogs: List<CrashLogEntry> = emptyList(),
-    pendingCrashCount: Int = 0,
-    isUploadingCrashes: Boolean = false,
-    onUploadPendingCrashes: () -> Unit = {},
-    onClearCrashLogs: () -> Unit = {},
-    isAdminUser: Boolean = false,
-    accessRequests: List<AccessRequest> = emptyList(),
-    onApproveAccessRequest: (AccessRequest) -> Unit = {},
-    onRejectAccessRequest: (AccessRequest) -> Unit = {},
-    onDeleteAccessRequest: (AccessRequest) -> Unit = {},
-    onSignOut: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var showSettings by remember { mutableStateOf(false) }
     var previewingMp4 by remember { mutableStateOf<Pair<String, java.io.File>?>(null) }
     var hubSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var showChannelTools by remember { mutableStateOf(false) }
     val thumbPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -256,23 +210,34 @@ fun ExportHubScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StudioSectionHeader(
-                    title = "Publish & Formats",
-                    subtitle = "$channelHandle • Copyright check + all 4 YouTube formats",
+                    title = "Export & Publish",
+                    subtitle = "$channelHandle • Save MP4s, thumbnails & upload to YouTube",
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
-                    onClick = { showSettings = true },
+                    onClick = onOpenSettings,
                     modifier = Modifier.testTag("studio_settings_button")
                 ) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Channel settings", tint = InkPrimary)
+                    Icon(Icons.Filled.Settings, contentDescription = "Open Studio Settings", tint = InkPrimary)
                 }
             }
         }
 
+        if (activeShort == null) {
+            item {
+                StudioEmptyState(
+                    icon = Icons.Filled.VideoLibrary,
+                    title = "No project selected",
+                    subtitle = "Pick a story on Discover or open one from Projects before exporting."
+                )
+            }
+            return@LazyColumn
+        }
+
         item {
-            val hubTabs = listOf("Export", "Thumbnail", "Publish", "Growth")
+            val hubTabs = listOf("Export", "Thumbnail", "Upload")
             TabRow(
-                selectedTabIndex = hubSubTab,
+                selectedTabIndex = hubSubTab.coerceIn(0, 2),
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.primary
             ) {
@@ -287,7 +252,7 @@ fun ExportHubScreen(
             }
         }
 
-        if (hubSubTab == 0 && activeShort != null) {
+        if (hubSubTab == 0) {
             item {
                 val activeReport = copyrightReport?.takeIf { it.shortId == activeShort.id }
                 CopyrightShieldCard(
@@ -534,7 +499,7 @@ fun ExportHubScreen(
             }
         }
 
-        if (hubSubTab == 1 && activeShort != null) {
+        if (hubSubTab == 1) {
             item {
                 ThumbnailStudioCard(
                     short = activeShort,
@@ -553,7 +518,7 @@ fun ExportHubScreen(
             }
         }
 
-        if (hubSubTab == 2 && activeShort != null) {
+        if (hubSubTab == 2) {
             item {
                 val activeReport = copyrightReport?.takeIf { it.shortId == activeShort.id }
                 val latestMatchingMp4 = recentBundles
@@ -628,53 +593,6 @@ fun ExportHubScreen(
                     onOptimize = { onApplyTrendOptimization(activeShort, scorecard) }
                 )
             }
-        }
-
-        if (hubSubTab == 3) {
-            item {
-                ChannelAnalyticsAndYppCard(
-                    uploadService = youTubeUploadService,
-                    analytics = youTubeAnalytics,
-                    isLoading = isLoadingAnalytics,
-                    onAnalyticsAuthorized = onAnalyticsAuthorized,
-                    onRefreshAnalytics = onRefreshAnalytics,
-                    onAuthError = { msg -> onNotify(msg) },
-                    onNotify = onNotify
-                )
-            }
-
-            item {
-                ContentCalendarAndAbCard(
-                    activeShort = activeShort,
-                    calendarEntries = calendarEntries,
-                    abExperiments = abExperiments,
-                    onAddCalendarEntry = onAddCalendarEntry,
-                    onToggleCalendarStatus = onToggleCalendarStatus,
-                    onDeleteCalendarEntry = onDeleteCalendarEntry,
-                    onAddAbExperiment = onAddAbExperiment,
-                    onSetAbWinner = onSetAbWinner
-                )
-            }
-
-            if (isAdminUser) {
-                item {
-                    AccessApprovalAdminCard(
-                        requests = accessRequests,
-                        onApprove = onApproveAccessRequest,
-                        onReject = onRejectAccessRequest,
-                        onDelete = onDeleteAccessRequest
-                    )
-                }
-            }
-
-            item {
-                DualGoogleSyncCard(
-                    syncState = syncAccountState,
-                    onConnectDifferent = onConnectSeparateSyncAccount,
-                    onUseSameAsLogin = onUseSameSyncAccount,
-                    onSyncNow = onSyncAllProjectsNow
-                )
-            }
 
             item {
                 Card(
@@ -682,120 +600,48 @@ fun ExportHubScreen(
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "App Updates • v${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkPrimary
-                            )
-                            Text(
-                                text = "Check GitHub Releases for latest NewsReel Studio build",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Button(
-                            onClick = onCheckForUpdate,
-                            colors = ButtonDefaults.buttonColors(containerColor = CaptionAmber, contentColor = Color(0xFF0B0E14)),
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("export_check_update_button")
+                                .fillMaxWidth()
+                                .clickable { showChannelTools = !showChannelTools },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Check")
-                        }
-                    }
-                }
-            }
-
-            item {
-                CrashDiagnosticsCard(
-                    crashLogs = crashLogs,
-                    pendingCount = pendingCrashCount,
-                    isUploading = isUploadingCrashes,
-                    onUploadNow = onUploadPendingCrashes,
-                    onCopyLog = { entry ->
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Crash Report", entry.toShareableReport()))
-                        onNotify("Copied full crash report")
-                    },
-                    onClearAll = onClearCrashLogs
-                )
-            }
-
-            item {
-                StudioSectionHeader(
-                    title = "My Shorts Library",
-                    subtitle = "Tap any project to edit, check copyright, or export"
-                )
-            }
-
-            when (shortsState) {
-                is UiState.Loading -> {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = BroadcastRed)
-                        }
-                    }
-                }
-                is UiState.Error -> {
-                    item { Text(shortsState.message, color = MaterialTheme.colorScheme.error) }
-                }
-                is UiState.Success -> {
-                    if (shortsState.data.isEmpty()) {
-                        item {
-                            StudioEmptyState(
-                                icon = Icons.Filled.VideoLibrary,
-                                title = "No Shorts yet",
-                                subtitle = "Generate your first Tamil or English news Short on the News Desk tab."
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Channel Analytics, Planner & A/B Tests", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                                Text("View channel stats, schedule posts & compare titles", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(
+                                imageVector = if (showChannelTools) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (showChannelTools) "Hide growth tools" else "Show growth tools",
+                                tint = CaptionAmber
                             )
                         }
-                    } else {
-                        items(shortsState.data, key = { it.id }) { item ->
-                            val selected = activeShort?.id == item.id
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                                ),
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelectShort(item.id) }
-                                    .testTag("saved_short_card")
+                        AnimatedVisibility(visible = showChannelTools) {
+                            Column(
+                                modifier = Modifier.padding(top = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            fontFamily = scriptFontFamilyFor(item.title),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = InkPrimary,
-                                            maxLines = 2
-                                        )
-                                        Text(
-                                            text = "${item.languageEnum.shortLabel} • ${item.statusEnum.label} • ${item.captions.size} captions",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(onClick = { onDeleteShort(item.id) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Delete Short", tint = MaterialTheme.colorScheme.error)
-                                    }
-                                }
+                                ChannelAnalyticsAndYppCard(
+                                    uploadService = youTubeUploadService,
+                                    analytics = youTubeAnalytics,
+                                    isLoading = isLoadingAnalytics,
+                                    onAnalyticsAuthorized = onAnalyticsAuthorized,
+                                    onRefreshAnalytics = onRefreshAnalytics,
+                                    onAuthError = { msg -> onNotify(msg) },
+                                    onNotify = onNotify
+                                )
+                                ContentCalendarAndAbCard(
+                                    activeShort = activeShort,
+                                    calendarEntries = calendarEntries,
+                                    abExperiments = abExperiments,
+                                    onAddCalendarEntry = onAddCalendarEntry,
+                                    onToggleCalendarStatus = onToggleCalendarStatus,
+                                    onDeleteCalendarEntry = onDeleteCalendarEntry,
+                                    onAddAbExperiment = onAddAbExperiment,
+                                    onSetAbWinner = onSetAbWinner
+                                )
                             }
                         }
                     }
@@ -805,7 +651,7 @@ fun ExportHubScreen(
             if (exportsState is UiState.Success && exportsState.data.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Cloud export history: ${exportsState.data.size} format file(s) logged",
+                        text = "Local device export history: ${exportsState.data.size} format file(s) saved",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -822,148 +668,6 @@ fun ExportHubScreen(
             onDismiss = { previewingMp4 = null },
             onNotify = onNotify
         )
-    }
-
-    if (showSettings) {
-        BrandKitSettingsDialog(
-            brandKit = brandKit,
-            onSaveBrandKit = { updated ->
-                onSaveBrandKit(updated)
-                onSaveChannelHandle(updated.channelHandle)
-                showSettings = false
-            },
-            onImportBrandLogo = onImportBrandLogo,
-            onCheckForUpdate = {
-                showSettings = false
-                onCheckForUpdate()
-            },
-            onSignOut = {
-                showSettings = false
-                onSignOut()
-            },
-            onDismiss = { showSettings = false }
-        )
-    }
-}
-
-@Composable
-internal fun DualGoogleSyncCard(
-    syncState: SyncAccountState,
-    onConnectDifferent: () -> Unit,
-    onUseSameAsLogin: () -> Unit,
-    onSyncNow: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Filled.Sync, contentDescription = "Google account data sync", tint = VoiceCyan)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Google Account Data Sync",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (syncState.isSeparateAccount) {
-                            "Using a different Google account for cloud backup"
-                        } else {
-                            "Synced with your login account (or pick a separate account)"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (syncState.isSeparateAccount) CaptionAmber else StudioGreen
-                    )
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "Login Account: ${syncState.loginEmail.ifBlank { "Signed in" }}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = InkPrimary,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "Data Sync Account: ${syncState.activeSyncEmail.ifBlank { syncState.loginEmail.ifBlank { "Same as login" } }}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = VoiceCyan,
-                        maxLines = 1
-                    )
-                    if (syncState.lastSyncLabel.isNotBlank()) {
-                        Text(
-                            text = "Last sync: ${syncState.lastSyncLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioGreen
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onConnectDifferent,
-                    enabled = !syncState.isSyncing,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("link_different_sync_account_button")
-                ) {
-                    Text(if (syncState.isSeparateAccount) "Change Sync Acct" else "Different Account", maxLines = 1)
-                }
-                if (syncState.isSeparateAccount) {
-                    OutlinedButton(
-                        onClick = onUseSameAsLogin,
-                        enabled = !syncState.isSyncing,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("use_same_sync_account_button")
-                    ) {
-                        Text("Use Same", maxLines = 1)
-                    }
-                }
-            }
-
-            Button(
-                onClick = onSyncNow,
-                enabled = !syncState.isSyncing,
-                colors = ButtonDefaults.buttonColors(containerColor = VoiceCyan, contentColor = Color(0xFF04141A)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("sync_all_projects_now_button")
-            ) {
-                if (syncState.isSyncing) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFF04141A), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Syncing Projects…")
-                } else {
-                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sync All Projects Now")
-                }
-            }
-        }
     }
 }
 
@@ -1085,247 +789,6 @@ private fun RenderedVideoPreviewDialog(
     }
 }
 
-
-@Composable
-private fun BrandKitSettingsDialog(
-    brandKit: BrandKitDefaults,
-    onSaveBrandKit: (BrandKitDefaults) -> Unit,
-    onImportBrandLogo: (Uri, (String) -> Unit) -> Unit,
-    onCheckForUpdate: () -> Unit,
-    onSignOut: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val imagesDir = remember(context) { java.io.File(context.filesDir, "images") }
-    var handleInput by remember(brandKit.channelHandle) { mutableStateOf(brandKit.channelHandle) }
-    var logoName by remember(brandKit.logoFileName) { mutableStateOf(brandKit.logoFileName) }
-    var template by remember(brandKit.defaultTemplate) { mutableStateOf(brandKit.templateEnum) }
-    var accent by remember(brandKit.defaultAccentColor) { mutableStateOf(brandKit.accentEnum) }
-    var badgeInput by remember(brandKit.defaultBadgeText) { mutableStateOf(brandKit.defaultBadgeText) }
-    var music by remember(brandKit.defaultMusicTrack) { mutableStateOf(brandKit.musicEnum) }
-    var watermarkEnabled by remember(brandKit.watermarkEnabled) { mutableStateOf(brandKit.watermarkEnabled) }
-    var autoApply by remember(brandKit.autoApplyToNewShorts) { mutableStateOf(brandKit.autoApplyToNewShorts) }
-
-    val logoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            onImportBrandLogo(uri) { savedFile ->
-                logoName = savedFile
-                watermarkEnabled = true
-            }
-        }
-    }
-
-    val logoFile = remember(logoName) {
-        if (logoName.isBlank()) null
-        else {
-            val f = java.io.File(imagesDir, java.io.File(logoName).name)
-            val ok = runCatching {
-                f.canonicalPath.startsWith(imagesDir.canonicalPath + java.io.File.separator)
-            }.getOrDefault(false)
-            f.takeIf { ok && it.exists() }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Filled.Palette, contentDescription = null, tint = CaptionAmber)
-                Text("Brand Kit & Settings")
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = handleInput,
-                    onValueChange = { handleInput = it },
-                    label = { Text("YouTube Channel Handle") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("brand_kit_handle_input")
-                )
-
-                // Channel Logo Watermark
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (logoFile != null) {
-                        AsyncImage(
-                            model = logoFile,
-                            contentDescription = "Saved channel logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .border(1.5.dp, CaptionAmber, CircleShape)
-                        )
-                    } else {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = CircleShape,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Image, contentDescription = null, tint = VoiceCyan)
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("pick_brand_logo_button")
-                    ) {
-                        Text(if (logoFile != null) "Change Logo" else "Upload Logo")
-                    }
-                }
-
-                Text("Default Template", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    NewsTemplate.entries.forEach { tpl ->
-                        FilterChip(
-                            selected = template == tpl,
-                            onClick = { template = tpl },
-                            label = { Text(tpl.label.substringBefore(" ")) }
-                        )
-                    }
-                }
-
-                Text("Default Caption Color", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CaptionAccentColor.entries.forEach { c ->
-                        val selected = accent == c
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(Color(c.hex))
-                                .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) InkPrimary else MaterialTheme.colorScheme.outline,
-                                    shape = CircleShape
-                                )
-                                .clickable { accent = c }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = badgeInput,
-                    onValueChange = { badgeInput = it.take(16) },
-                    label = { Text("Default Badge Text (e.g. BREAKING)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text("Default Music Track", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MusicTrack.entries.forEach { tr ->
-                        FilterChip(
-                            selected = music == tr,
-                            onClick = { music = tr },
-                            label = { Text(tr.label.substringBefore(" ")) }
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Show Logo Watermark", style = MaterialTheme.typography.bodyMedium, color = InkPrimary)
-                    Switch(checked = watermarkEnabled, onCheckedChange = { watermarkEnabled = it })
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Auto-apply to new Shorts", style = MaterialTheme.typography.bodyMedium, color = InkPrimary)
-                    Switch(checked = autoApply, onCheckedChange = { autoApply = it })
-                }
-
-                OutlinedButton(
-                    onClick = onCheckForUpdate,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("settings_check_update_button")
-                ) {
-                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = CaptionAmber)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Check for App Updates (v${BuildConfig.VERSION_NAME})")
-                }
-
-                OutlinedButton(
-                    onClick = onSignOut,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("sign_out_button")
-                ) {
-                    Icon(Icons.Filled.Logout, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sign Out")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSaveBrandKit(
-                        BrandKitDefaults(
-                            channelHandle = handleInput,
-                            logoFileName = logoName,
-                            defaultTemplate = template.name,
-                            defaultAccentColor = accent.name,
-                            defaultBadgeText = badgeInput,
-                            defaultMusicTrack = music.name,
-                            watermarkEnabled = watermarkEnabled,
-                            autoApplyToNewShorts = autoApply
-                        )
-                    )
-                },
-                modifier = Modifier.testTag("save_brand_kit_button")
-            ) {
-                Text("Save Brand Kit")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
-}
 
 @Composable
 private fun DirectYouTubeUploadCard(

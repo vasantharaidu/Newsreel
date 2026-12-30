@@ -286,7 +286,7 @@ fun ProjectsManagerScreen(
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text("Delete Project?") },
-            text = { Text("Delete '${target.title}'? This removes it from your cloud projects and local workspace.") },
+            text = { Text("Delete '${target.title}'? This removes it from your local projects and workspace.") },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteProject(target.id)

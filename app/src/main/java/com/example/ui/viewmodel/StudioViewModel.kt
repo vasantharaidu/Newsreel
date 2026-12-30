@@ -27,6 +27,7 @@ import com.example.data.ComedySkitPack
 import com.example.data.CopyrightFreeImageService
 import com.example.data.CopyrightGuardService
 import com.example.data.CopyrightReport
+import com.example.data.CrashAutoRectifier
 import com.example.data.CrashLogEntry
 import com.example.data.CrashReporter
 import com.example.data.ElevenLabsVoiceItem
@@ -449,11 +450,29 @@ class StudioViewModel(
         CrashReporter.loadLocalHistory(appContext)
     )
 
+    private val reconciledCloudCrashIds = mutableSetOf<String>()
+
     init {
         refreshNews(NewsLanguage.BILINGUAL)
         syncAccountManager.refreshState()
         checkForAppUpdate(openDialogEvenIfUpToDate = false)
-        syncPendingCrashLogs(silent = true)
+        runStartupCrashAutoTrigger()
+        viewModelScope.launch {
+            crashLogsState.collect { logs ->
+                logs.filter { !it.autoRectified && it.id.isNotBlank() && it.id !in reconciledCloudCrashIds }
+                    .forEach { unfixed ->
+                        reconciledCloudCrashIds.add(unfixed.id)
+                        repository.reconcileCloudCrashLog(
+                            appContext = appContext,
+                            entry = unfixed,
+                            triggerSource = CrashAutoRectifier.TRIGGER_CLOUD_RECONCILE
+                        )
+                        _workspaceSettings.value = workspaceStore.loadSettings()
+                        _renderCheckpoint.value = workspaceStore.loadRenderCheckpoint()
+                        _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
+                    }
+            }
+        }
         viewModelScope.launch {
             shortsState.collect { state ->
                 val list = (state as? UiState.Success)?.data.orEmpty()
@@ -1591,7 +1610,7 @@ class StudioViewModel(
                     "audioDurationMs" to duration
                 )
             ).onSuccess {
-                _toastMessage.value = "Changes saved to cloud"
+                _toastMessage.value = "Changes saved locally"
             }.onFailure { err ->
                 _toastMessage.value = "Save failed: ${err.localizedMessage}"
             }
@@ -2714,10 +2733,10 @@ class StudioViewModel(
             val currentShorts = (shortsState.value as? UiState.Success)?.data.orEmpty()
             syncAccountManager.syncShortsToTarget(currentShorts)
                 .onSuccess { count ->
-                    _toastMessage.value = "Synced $count project(s) to ${syncAccountManager.state.value.activeSyncEmail}"
+                    _toastMessage.value = "Verified $count local project(s) on device"
                 }
                 .onFailure { err ->
-                    _toastMessage.value = err.localizedMessage ?: "Sync failed."
+                    _toastMessage.value = err.localizedMessage ?: "Local storage check failed."
                 }
         }
     }
@@ -3147,12 +3166,30 @@ class StudioViewModel(
         }
     }
 
+    private fun runStartupCrashAutoTrigger() {
+        viewModelScope.launch {
+            val fixedCount = CrashReporter.runAutoRectificationPass(
+                context = appContext,
+                triggerSource = CrashAutoRectifier.TRIGGER_STARTUP
+            )
+            if (fixedCount > 0) {
+                _workspaceSettings.value = workspaceStore.loadSettings()
+                _renderCheckpoint.value = workspaceStore.loadRenderCheckpoint()
+            }
+            _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
+            _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
+            syncPendingCrashLogs(silent = true)
+        }
+    }
+
     private fun logAndSyncNonFatal(err: Throwable, action: String) {
         CrashReporter.recordNonFatal(err, action = action)
+        _workspaceSettings.value = workspaceStore.loadSettings()
+        _renderCheckpoint.value = workspaceStore.loadRenderCheckpoint()
         _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
         _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
         viewModelScope.launch {
-            repository.uploadPendingCrashLogs(appContext)
+            repository.uploadPendingCrashLogs(appContext, CrashAutoRectifier.TRIGGER_NON_FATAL)
             _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
             _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
         }
@@ -3163,22 +3200,29 @@ class StudioViewModel(
         viewModelScope.launch {
             _isUploadingCrashes.value = true
             try {
-                val res = repository.uploadPendingCrashLogs(appContext)
+                val trigger = if (silent) {
+                    CrashAutoRectifier.TRIGGER_STARTUP
+                } else {
+                    CrashAutoRectifier.TRIGGER_MANUAL
+                }
+                val res = repository.uploadPendingCrashLogs(appContext, trigger)
+                _workspaceSettings.value = workspaceStore.loadSettings()
+                _renderCheckpoint.value = workspaceStore.loadRenderCheckpoint()
                 _localCrashHistory.value = CrashReporter.loadLocalHistory(appContext)
                 _pendingCrashCount.value = CrashReporter.loadPendingCount(appContext)
                 res.onSuccess { count ->
                     if (!silent) {
                         _toastMessage.value = if (count > 0) {
-                            "Uploaded $count crash report(s) to database"
+                            "Auto-diagnosed & synced $count crash report(s) to database"
                         } else {
-                            "All crash logs are already synced to database"
+                            "All crash diagnostics are auto-rectified and synced"
                         }
                     } else if (count > 0) {
-                        _toastMessage.value = "Uploaded $count previous crash report(s) to database"
+                        _toastMessage.value = "Auto-rectified & synced $count crash report(s)"
                     }
                 }.onFailure { err ->
                     if (!silent) {
-                        _toastMessage.value = "Crash upload failed: ${err.localizedMessage}"
+                        _toastMessage.value = "Crash sync failed: ${err.localizedMessage}"
                     }
                 }
             } finally {

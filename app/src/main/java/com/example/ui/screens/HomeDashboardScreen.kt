@@ -16,9 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,20 +45,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.AppWorkspaceSettings
 import com.example.data.RenderRecoveryCheckpoint
 import com.example.data.ShortProject
 import com.example.data.ShortStatus
 import com.example.data.UiState
 import com.example.data.YouTubeChannelInfo
-import com.example.ui.components.LiveSignalBadge
-import com.example.ui.components.StudioAsyncBanner
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.theme.BroadcastRed
 import com.example.ui.theme.CaptionAmber
@@ -91,70 +87,44 @@ fun HomeDashboardScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Hero Header
+        // Clean Top Studio Bar
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                StudioAsyncBanner(
-                    drawableRes = R.drawable.img_studio_hero,
-                    contentDescription = "NewsReel Studio broadcast desk",
-                    aspectRatio = 16f / 7.8f
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xEB0B0E14), Color(0x990B0E14), Color(0x330B0E14))
-                            )
-                        )
-                )
-                Column(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "NewsReel Studio",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "$channelHandle • ${projects.size} local • $exportedCount exported",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("home_settings_button")
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LiveSignalBadge(
-                            label = if (settings.guidedBeginnerMode) "Guided Studio" else "Pro Studio",
-                            dotColor = StudioGreen
-                        )
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.testTag("home_settings_button")
-                        ) {
-                            Icon(Icons.Filled.Settings, contentDescription = "Open Settings", tint = InkPrimary)
-                        }
-                    }
-                    Column {
-                        Text(
-                            text = "NEWSREEL STUDIO",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = InkPrimary
-                        )
-                        Text(
-                            text = "$channelHandle • ${projects.size} projects • $exportedCount exported • ${youTubeChannel?.title ?: "YouTube not linked"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkPrimary.copy(alpha = 0.86f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Open Settings",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }
 
-        // Render Crash Recovery Banner
+        // Render Crash Recovery Banner (only if interrupted render exists)
         if (renderCheckpoint != null) {
             item {
                 Card(
@@ -172,13 +142,13 @@ fun HomeDashboardScreen(
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null, tint = CaptionAmber)
                             Text(
-                                text = "Interrupted Export Found (${renderCheckpoint.progressPercent}%)",
+                                text = "Resume Unfinished Export (${renderCheckpoint.progressPercent}%)",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                         Text(
-                            text = "${renderCheckpoint.shortTitle} (${renderCheckpoint.formatName}) stopped before finishing.",
+                            text = "${renderCheckpoint.shortTitle} stopped mid-render.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -187,7 +157,7 @@ fun HomeDashboardScreen(
                                 onClick = { onResumeInterruptedRender(renderCheckpoint) },
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Text("Resume Render")
+                                Text("Resume Export")
                             }
                             OutlinedButton(
                                 onClick = onDismissCheckpoint,
@@ -201,154 +171,175 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Guided 7-Step Beginner Checklist (when Guided Mode is enabled)
-        if (settings.guidedBeginnerMode) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth()
+        // Primary Action Hero Card: 1-2-3 Simple Creation Flow
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color(0xFF1A1F2E),
+                                Color(0xFF121722),
+                                Color(0xFF231317)
+                            )
+                        )
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Beginner Guided Workflow",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = CaptionAmber
+                            text = "Make a News Video in 3 Steps",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = InkPrimary
                         )
+                        Surface(
+                            color = StudioGreen.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(99.dp)
+                        ) {
+                            Text(
+                                text = youTubeChannel?.title ?: "On-Device",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioGreen,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Clean 3-Step Visual Pill Strip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         val step1Done = projects.isNotEmpty()
                         val step2Done = activeShort?.localVoiceoverReady == true
                         val step3Done = activeShort?.statusEnum == ShortStatus.EXPORTED
-                        GuidedStepRow("1. Discover news & verify multi-source facts", step1Done, onOpenDiscover)
-                        GuidedStepRow("2. Edit 8-part script, storyboard & slides", step1Done, onOpenStudio)
-                        GuidedStepRow("3. Generate Tamil / English human voiceover", step2Done, onOpenVoice)
-                        GuidedStepRow("4. Copyright check, thumbnail & YouTube publish", step3Done, onOpenYouTubeStudio)
+
+                        WorkflowStepChip(
+                            stepNumber = "1",
+                            label = "Pick News",
+                            done = step1Done,
+                            onClick = onOpenDiscover,
+                            modifier = Modifier.weight(1f)
+                        )
+                        WorkflowStepChip(
+                            stepNumber = "2",
+                            label = "Edit & Voice",
+                            done = step2Done,
+                            onClick = onOpenStudio,
+                            modifier = Modifier.weight(1f)
+                        )
+                        WorkflowStepChip(
+                            stepNumber = "3",
+                            label = "Export",
+                            done = step3Done,
+                            onClick = onOpenYouTubeStudio,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Button(
+                        onClick = onOpenDiscover,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BroadcastRed,
+                            contentColor = InkPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("home_create_video_button")
+                    ) {
+                        Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Create New Video from News", style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
         }
 
-        // 7-Workspace Quick Navigation Grid
-        item {
-            StudioSectionHeader(
-                title = "Studio Workspaces",
-                subtitle = "Jump directly to research, editing, voice, or publishing"
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    WorkspaceTile(
-                        title = "Discover News",
-                        subtitle = "11 categories, URL & PDF",
-                        icon = Icons.Filled.Newspaper,
-                        accent = BroadcastRed,
-                        onClick = onOpenDiscover,
-                        modifier = Modifier.weight(1f).testTag("home_tile_discover")
-                    )
-                    WorkspaceTile(
-                        title = "Create & Edit",
-                        subtitle = "8-part script & storyboard",
-                        icon = Icons.Filled.AutoAwesome,
-                        accent = CaptionAmber,
-                        onClick = onOpenStudio,
-                        modifier = Modifier.weight(1f).testTag("home_tile_studio")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    WorkspaceTile(
-                        title = "AI Voiceover",
-                        subtitle = "Tamil & EN sentence regen",
-                        icon = Icons.Filled.GraphicEq,
-                        accent = VoiceCyan,
-                        onClick = onOpenVoice,
-                        modifier = Modifier.weight(1f).testTag("home_tile_voice")
-                    )
-                    WorkspaceTile(
-                        title = "My Projects",
-                        subtitle = "${projects.size} saved • versions",
-                        icon = Icons.Filled.FolderOpen,
-                        accent = StudioGreen,
-                        onClick = onOpenProjects,
-                        modifier = Modifier.weight(1f).testTag("home_tile_projects")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    WorkspaceTile(
-                        title = "YouTube Studio",
-                        subtitle = "Upload, schedule & stats",
-                        icon = Icons.Filled.VideoLibrary,
-                        accent = BroadcastRed,
-                        onClick = onOpenYouTubeStudio,
-                        modifier = Modifier.weight(1f).testTag("home_tile_youtube")
-                    )
-                    WorkspaceTile(
-                        title = "Settings",
-                        subtitle = if (settings.darkThemeEnabled) "Dark theme • 1080p/4K" else "Light theme • 1080p/4K",
-                        icon = Icons.Filled.Settings,
-                        accent = CaptionAmber,
-                        onClick = onOpenSettings,
-                        modifier = Modifier.weight(1f).testTag("home_tile_settings")
-                    )
-                }
-            }
-        }
-
-        // Continue Active / Recent Drafts
+        // Active Project Quick Resume Card
         if (activeShort != null) {
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Continue Active Project", style = MaterialTheme.typography.labelLarge, color = CaptionAmber)
-                            Text(activeShort.estimatedMinutesLabel, style = MaterialTheme.typography.labelSmall, color = VoiceCyan)
+                            Text(
+                                text = "Current Project",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CaptionAmber
+                            )
+                            Surface(
+                                color = if (activeShort.localVoiceoverReady) StudioGreen.copy(alpha = 0.16f)
+                                else CaptionAmber.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(99.dp)
+                            ) {
+                                Text(
+                                    text = if (activeShort.localVoiceoverReady) "Voice Ready • ${activeShort.estimatedMinutesLabel}"
+                                    else "Needs Voiceover",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (activeShort.localVoiceoverReady) StudioGreen else CaptionAmber,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
+
                         Text(
                             text = activeShort.title,
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(
                                 onClick = onOpenStudio,
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Open Editor")
+                                Text("Edit Video", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenVoice,
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.GraphicEq, contentDescription = "Open voice", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Voice", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = onOpenYouTubeStudio,
                                 modifier = Modifier.height(48.dp)
                             ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Open export", modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Publish")
+                                Text("Export", maxLines = 1)
                             }
                         }
                     }
@@ -356,14 +347,30 @@ fun HomeDashboardScreen(
             }
         }
 
+        // Recent Local Drafts
         if (drafts.isNotEmpty()) {
             item {
-                StudioSectionHeader(
-                    title = "In-Progress Drafts",
-                    subtitle = "Tap any draft to reopen directly in the Studio Editor"
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioSectionHeader(
+                        title = "Recent Drafts",
+                        subtitle = "Stored on your device — tap to edit",
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = onOpenProjects,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("All (${projects.size})")
+                    }
+                }
             }
-            items(drafts.take(5), key = { it.id }) { item ->
+            items(drafts.take(4), key = { it.id }) { item ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.medium,
@@ -377,7 +384,7 @@ fun HomeDashboardScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -390,7 +397,7 @@ fun HomeDashboardScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${item.languageEnum.shortLabel} • ${item.statusEnum.label} • ${item.wordCount} words",
+                                text = "${item.languageEnum.shortLabel} • ${item.statusEnum.label} • ${item.estimatedMinutesLabel}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -409,75 +416,86 @@ fun HomeDashboardScreen(
                     }
                 }
             }
+        } else if (projects.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "No projects yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Tap 'Create New Video from News' above to pick a headline or paste any article link or PDF.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun GuidedStepRow(
+private fun WorkflowStepChip(
+    stepNumber: String,
     label: String,
     done: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Filled.CheckCircle,
-            contentDescription = null,
-            tint = if (done) StudioGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.size(18.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = if (done) "Ready" else "Open →",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (done) StudioGreen else VoiceCyan,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun WorkspaceTile(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.large,
-        modifier = modifier.clickable(onClick = onClick)
+    Surface(
+        color = if (done) StudioGreen.copy(alpha = 0.16f) else Color(0xFF23293A),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Surface(
-                color = accent.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.size(38.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(20.dp))
+            if (done) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = StudioGreen,
+                    modifier = Modifier.size(16.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(VoiceCyan.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stepNumber,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = VoiceCyan
+                    )
                 }
             }
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (done) StudioGreen else InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

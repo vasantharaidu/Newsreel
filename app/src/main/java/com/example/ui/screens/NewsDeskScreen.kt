@@ -4,7 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Newspaper
@@ -37,8 +39,8 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,7 +78,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.R
 import com.example.data.BackgroundPreset
 import com.example.data.CustomPresentationStyle
 import com.example.data.NewsArticle
@@ -94,9 +94,7 @@ import com.example.data.YouTubeHookStyle
 import com.example.data.YouTubeTrendEngine
 import com.example.ui.components.CustomStyleEditorDialog
 import com.example.ui.components.ImportUrlDialog
-import com.example.ui.components.LiveSignalBadge
 import com.example.ui.components.ResearchBriefModalSheet
-import com.example.ui.components.StudioAsyncBanner
 import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.presetDrawableRes
@@ -175,6 +173,8 @@ fun NewsDeskScreen(
     var showCustomComposer by remember { mutableStateOf(false) }
     var showUrlImportDialog by remember { mutableStateOf(false) }
     var showCustomStyleDialog by remember { mutableStateOf(false) }
+    var showFormatOptions by remember { mutableStateOf(false) }
+
     var targetOutputLang by remember { mutableStateOf(selectedLanguage) }
     var sortByTrend by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
@@ -201,75 +201,30 @@ fun NewsDeskScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Compact Header
             item {
-                // Hero Newsroom Banner
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StudioAsyncBanner(
-                        drawableRes = R.drawable.img_studio_hero,
-                        contentDescription = "NewsReel Studio news desk banner",
-                        aspectRatio = 16f / 8.0f
+                    StudioSectionHeader(
+                        title = "Pick a News Story",
+                        subtitle = "$channelHandle • Tap any headline to create your video script",
+                        modifier = Modifier.weight(1f)
                     )
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xEB0B0E14), Color(0x990B0E14), Color(0x330B0E14))
-                                )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.testTag("refresh_news_button")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LiveSignalBadge(label = "Discover & Research")
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = onCheckForUpdate,
-                                    modifier = Modifier.testTag("check_update_banner_button")
-                                ) {
-                                    Icon(Icons.Filled.SystemUpdate, contentDescription = "Check for app updates", tint = CaptionAmber)
-                                }
-                                IconButton(
-                                    onClick = onRefresh,
-                                    modifier = Modifier.testTag("refresh_news_button")
-                                ) {
-                                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh live news", tint = InkPrimary)
-                                }
-                            }
-                        }
-                        Column {
-                            Text(
-                                text = "NEWS DISCOVERY &\nFACT VERIFICATION",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = InkPrimary
-                            )
-                            Text(
-                                text = "$channelHandle • 11 categories, URL/PDF import & 9-W/H research",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkPrimary.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh live news", tint = InkPrimary)
                     }
                 }
             }
 
-            // Search + URL + PDF/Doc Import Bar
+            // Search + Quick Actions Bar
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -280,7 +235,7 @@ fun NewsDeskScreen(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search topic, ISRO, TN politics, AI…") },
+                            placeholder = { Text("Search topic, ISRO, TN news, AI…") },
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                             singleLine = true,
                             modifier = Modifier
@@ -294,9 +249,10 @@ fun NewsDeskScreen(
                                 .height(54.dp)
                                 .testTag("news_search_button")
                         ) {
-                            Text("Search")
+                            Text("Go")
                         }
                     }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -310,7 +266,7 @@ fun NewsDeskScreen(
                         ) {
                             Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Paste URL")
+                            Text("Paste Link")
                         }
                         OutlinedButton(
                             onClick = {
@@ -321,7 +277,7 @@ fun NewsDeskScreen(
                         ) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Upload PDF / Doc")
+                            Text("PDF / Doc")
                         }
                         OutlinedButton(
                             onClick = {
@@ -330,15 +286,20 @@ fun NewsDeskScreen(
                             },
                             modifier = Modifier.height(48.dp).testTag("toggle_multi_source_button")
                         ) {
-                            Icon(Icons.Filled.Verified, contentDescription = null, tint = if (multiSelectMode) StudioGreen else VoiceCyan, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Filled.Verified,
+                                contentDescription = null,
+                                tint = if (multiSelectMode) StudioGreen else VoiceCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text(if (multiSelectMode) "Select: ON (${selectedIds.size})" else "Multi-Source Select")
+                            Text(if (multiSelectMode) "Fact Check (${selectedIds.size})" else "Fact Check")
                         }
                     }
                 }
             }
 
-            // Multi-Source Research CTA
+            // Multi-Source Research CTA (shown only when selecting)
             if (multiSelectMode && selectedSources.isNotEmpty()) {
                 item {
                     Card(
@@ -351,7 +312,7 @@ fun NewsDeskScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "${selectedSources.size} source(s) selected for fact-check research",
+                                text = "${selectedSources.size} story selected for cross-check",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = CaptionAmber
                             )
@@ -372,11 +333,11 @@ fun NewsDeskScreen(
                                 if (isResearching) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Verifying Facts Across Sources…")
+                                    Text("Verifying Facts…")
                                 } else {
                                     Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Research & Verify Facts (9-W/H)")
+                                    Text("Verify Facts & Build Brief")
                                 }
                             }
                         }
@@ -384,9 +345,9 @@ fun NewsDeskScreen(
                 }
             }
 
-            // Language + 11 Category Chips
+            // Language & Category Filter Chips
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -419,7 +380,7 @@ fun NewsDeskScreen(
                             leadingIcon = {
                                 Icon(Icons.Filled.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            label = { Text(if (sortByTrend) "Trend Rank: ON" else "Latest Order") },
+                            label = { Text(if (sortByTrend) "Trending" else "Latest") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CaptionAmber,
                                 selectedLabelColor = Color(0xFF0B0E14)
@@ -446,181 +407,182 @@ fun NewsDeskScreen(
                 }
             }
 
-            // Production Format, 10 Presentation Styles, Tamil Register & Bilingual Twin Controls
+            // Collapsible Format, Length & Presentation Style Summary Bar (keeps headlines above the fold!)
             item {
+                val activeStyleName = if (selectedStyle == PresentationStyle.CUSTOM && activeCustomStyle != null) {
+                    activeCustomStyle.name
+                } else {
+                    selectedStyle.label
+                }
+                val twinBadge = if (createBilingualTwin) " • TA+EN" else ""
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Script Style, Format & Voice Register",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = CaptionAmber
-                        )
+                    Column(modifier = Modifier.padding(12.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            VideoFormatMode.entries.forEach { mode ->
-                                val selectedColor = when (mode) {
-                                    VideoFormatMode.FULL -> VoiceCyan
-                                    VideoFormatMode.NEWSLINE -> CaptionAmber
-                                    VideoFormatMode.SHORT -> BroadcastRed
-                                }
-                                val selectedInk = if (mode == VideoFormatMode.SHORT) InkPrimary else Color(0xFF04141A)
-                                FilterChip(
-                                    selected = selectedMode == mode,
-                                    onClick = {
-                                        selectedMode = mode
-                                        selectedLength = ShortsLengthPreset.presetsFor(mode).first()
-                                    },
-                                    label = { Text(mode.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = selectedColor,
-                                        selectedLabelColor = selectedInk
-                                    ),
-                                    modifier = Modifier.testTag("format_mode_${mode.code.lowercase()}")
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ShortsLengthPreset.presetsFor(selectedMode).forEach { preset ->
-                                FilterChip(
-                                    selected = selectedLength == preset,
-                                    onClick = { selectedLength = preset },
-                                    label = { Text(preset.label) }
-                                )
-                            }
-                        }
-
-                        Text("Presentation Style (10+ Original Styles)", style = MaterialTheme.typography.labelSmall, color = VoiceCyan)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PresentationStyle.entries.forEach { style ->
-                                FilterChip(
-                                    selected = selectedStyle == style,
-                                    onClick = {
-                                        selectedStyle = style
-                                        if (style == PresentationStyle.CUSTOM && activeCustomStyle == null) {
-                                            showCustomStyleDialog = true
-                                        }
-                                    },
-                                    label = {
-                                        Text(if (style == PresentationStyle.CUSTOM && activeCustomStyle != null) activeCustomStyle.name else style.label)
-                                    },
-                                    modifier = Modifier.testTag("style_chip_${style.name.lowercase()}")
-                                )
-                            }
-                            FilterChip(
-                                selected = false,
-                                onClick = { showCustomStyleDialog = true },
-                                label = { Text("Edit Custom Style") }
-                            )
-                        }
-
-                        Text("Tamil Narration Style & Bilingual Twins", style = MaterialTheme.typography.labelSmall, color = VoiceCyan)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            TamilRegister.entries.forEach { reg ->
-                                FilterChip(
-                                    selected = selectedRegister == reg,
-                                    onClick = { selectedRegister = reg },
-                                    label = { Text(reg.label) }
-                                )
-                            }
-                            FilterChip(
-                                selected = createBilingualTwin,
-                                onClick = { createBilingualTwin = !createBilingualTwin },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(15.dp))
-                                },
-                                label = { Text(if (createBilingualTwin) "Twin: Tamil + EN ON" else "1-Click Twin (TA+EN)") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = StudioGreen,
-                                    selectedLabelColor = Color(0xFF04140A)
-                                ),
-                                modifier = Modifier.testTag("bilingual_twin_chip")
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (allArticles.isNotEmpty()) {
-                item {
-                    val bulletinSeconds = if (selectedMode == VideoFormatMode.NEWSLINE) selectedLength.seconds else ShortsLengthPreset.NEWSLINE_300.seconds
-                    val storyCount = minOf(allArticles.size, 7)
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showFormatOptions = !showFormatOptions }
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = "Daily Newsline Bulletin (4–6 min)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = CaptionAmber
-                                )
-                                Surface(
-                                    color = StudioGreen.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
+                                Icon(Icons.Filled.Tune, contentDescription = null, tint = CaptionAmber, modifier = Modifier.size(18.dp))
+                                Column {
                                     Text(
-                                        text = "AD-SAFE • YPP",
+                                        text = "${selectedMode.label} (${selectedLength.label}) • $activeStyleName$twinBadge",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = InkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Tap to change video length, style or build daily bulletin",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = StudioGreen,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            Text(
-                                text = "Combines top $storyCount live headlines into one ${bulletinSeconds / 60}-min newsroom report with chapters & source citations.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                            Icon(
+                                imageVector = if (showFormatOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (showFormatOptions) "Hide video options" else "Customize video options",
+                                tint = CaptionAmber
                             )
-                            Button(
-                                onClick = {
-                                    onGenerateNewsline(
-                                        allArticles,
-                                        targetOutputLang,
-                                        bulletinSeconds,
-                                        selectedHookStyle
-                                    )
-                                },
-                                enabled = !isGenerating,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CaptionAmber,
-                                    contentColor = Color(0xFF0B0E14)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("build_newsline_bulletin_button")
+                        }
+
+                        AnimatedVisibility(visible = showFormatOptions) {
+                            Column(
+                                modifier = Modifier.padding(top = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Build ${bulletinSeconds / 60}-Min Newsline ($storyCount Headlines)")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    VideoFormatMode.entries.forEach { mode ->
+                                        val selectedColor = when (mode) {
+                                            VideoFormatMode.FULL -> VoiceCyan
+                                            VideoFormatMode.NEWSLINE -> CaptionAmber
+                                            VideoFormatMode.SHORT -> BroadcastRed
+                                        }
+                                        val selectedInk = if (mode == VideoFormatMode.SHORT) InkPrimary else Color(0xFF04141A)
+                                        FilterChip(
+                                            selected = selectedMode == mode,
+                                            onClick = {
+                                                selectedMode = mode
+                                                selectedLength = ShortsLengthPreset.presetsFor(mode).first()
+                                            },
+                                            label = { Text(mode.label) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = selectedColor,
+                                                selectedLabelColor = selectedInk
+                                            ),
+                                            modifier = Modifier.testTag("format_mode_${mode.code.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ShortsLengthPreset.presetsFor(selectedMode).forEach { preset ->
+                                        FilterChip(
+                                            selected = selectedLength == preset,
+                                            onClick = { selectedLength = preset },
+                                            label = { Text(preset.label) }
+                                        )
+                                    }
+                                }
+
+                                Text("Presentation Style", style = MaterialTheme.typography.labelSmall, color = VoiceCyan)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PresentationStyle.entries.forEach { style ->
+                                        FilterChip(
+                                            selected = selectedStyle == style,
+                                            onClick = {
+                                                selectedStyle = style
+                                                if (style == PresentationStyle.CUSTOM && activeCustomStyle == null) {
+                                                    showCustomStyleDialog = true
+                                                }
+                                            },
+                                            label = {
+                                                Text(if (style == PresentationStyle.CUSTOM && activeCustomStyle != null) activeCustomStyle.name else style.label)
+                                            },
+                                            modifier = Modifier.testTag("style_chip_${style.name.lowercase()}")
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { showCustomStyleDialog = true },
+                                        label = { Text("Custom Style") }
+                                    )
+                                }
+
+                                Text("Language Tone & Bilingual Twin", style = MaterialTheme.typography.labelSmall, color = VoiceCyan)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    TamilRegister.entries.forEach { reg ->
+                                        FilterChip(
+                                            selected = selectedRegister == reg,
+                                            onClick = { selectedRegister = reg },
+                                            label = { Text(reg.label) }
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = createBilingualTwin,
+                                        onClick = { createBilingualTwin = !createBilingualTwin },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        },
+                                        label = { Text(if (createBilingualTwin) "Twin: TA + EN ON" else "Create TA + EN Twin") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = StudioGreen,
+                                            selectedLabelColor = Color(0xFF04140A)
+                                        ),
+                                        modifier = Modifier.testTag("bilingual_twin_chip")
+                                    )
+                                }
+
+                                if (allArticles.isNotEmpty()) {
+                                    val bulletinSeconds = if (selectedMode == VideoFormatMode.NEWSLINE) selectedLength.seconds else ShortsLengthPreset.NEWSLINE_300.seconds
+                                    val storyCount = minOf(allArticles.size, 7)
+                                    Button(
+                                        onClick = {
+                                            onGenerateNewsline(
+                                                allArticles,
+                                                targetOutputLang,
+                                                bulletinSeconds,
+                                                selectedHookStyle
+                                            )
+                                        },
+                                        enabled = !isGenerating,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CaptionAmber,
+                                            contentColor = Color(0xFF0B0E14)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("build_newsline_bulletin_button")
+                                    ) {
+                                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Build ${bulletinSeconds / 60}-Min Bulletin ($storyCount Stories)")
+                                    }
+                                }
                             }
                         }
                     }
@@ -643,15 +605,15 @@ fun NewsDeskScreen(
                             Column {
                                 Text(
                                     text = when {
-                                        isImportingSource -> "Extracting article text & verifying source…"
-                                        createBilingualTwin -> "Writing 8-Part Tamil + English Twin Scripts…"
-                                        else -> "Writing 8-Part ${selectedStyle.label} Script…"
+                                        isImportingSource -> "Extracting story details…"
+                                        createBilingualTwin -> "Writing Tamil + English Twin Scripts…"
+                                        else -> "Writing ${selectedStyle.label} Script…"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Opening Hook (A) → Deep Context (F) → Watchpoints (G) → Subscribe Takeaway (H)",
+                                    text = "Opening your Video Studio automatically once ready",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -659,13 +621,6 @@ fun NewsDeskScreen(
                         }
                     }
                 }
-            }
-
-            item {
-                StudioSectionHeader(
-                    title = if (selectedCategoryFilter == NewsCategoryFilter.ALL) "Live Headlines" else "${selectedCategoryFilter.label} Headlines",
-                    subtitle = if (multiSelectMode) "Tap cards to select multiple sources for 9-W/H verification" else "Tap any story to build an 8-part script"
-                )
             }
 
             when (newsState) {
@@ -678,7 +633,7 @@ fun NewsDeskScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 CircularProgressIndicator(color = BroadcastRed)
                                 Spacer(Modifier.height(12.dp))
-                                Text("Fetching live Tamil & English feeds…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Loading live headlines…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -688,7 +643,7 @@ fun NewsDeskScreen(
                         StudioEmptyState(
                             icon = Icons.Filled.Newspaper,
                             title = "Could not load live feeds",
-                            subtitle = "${newsState.message}\nYou can paste a URL, upload a PDF/Doc, or tap + to enter a topic."
+                            subtitle = "${newsState.message}\nYou can paste a link, upload a PDF, or tap + to write a topic."
                         )
                     }
                 }
@@ -698,7 +653,7 @@ fun NewsDeskScreen(
                             StudioEmptyState(
                                 icon = Icons.Filled.Newspaper,
                                 title = "No stories found",
-                                subtitle = "Try another category, search term, or import a URL/PDF above."
+                                subtitle = "Try another category, search term, or tap + to enter your own story."
                             )
                         }
                     } else {
@@ -779,7 +734,7 @@ fun NewsDeskScreen(
                 .padding(16.dp)
                 .testTag("custom_story_fab")
         ) {
-            Icon(Icons.Filled.Add, contentDescription = "Enter topic or paste text")
+            Icon(Icons.Filled.Add, contentDescription = "Write custom topic or paste text")
         }
     }
 
@@ -882,13 +837,13 @@ fun NewsDeskScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Filled.EditNote, contentDescription = null, tint = CaptionAmber)
-                    Text("Enter Topic or Paste Text", style = MaterialTheme.typography.headlineSmall)
+                    Text("Write Topic or Paste Story", style = MaterialTheme.typography.headlineSmall)
                 }
 
                 OutlinedTextField(
                     value = headline,
                     onValueChange = { headline = it },
-                    label = { Text("Topic or Headline (Tamil or English)") },
+                    label = { Text("Headline or Topic (Tamil or English)") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("custom_headline_input")
                 )
@@ -896,7 +851,7 @@ fun NewsDeskScreen(
                 OutlinedTextField(
                     value = details,
                     onValueChange = { details = it },
-                    label = { Text("Facts, notes, or pasted article text") },
+                    label = { Text("Notes or pasted news details") },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth().testTag("custom_details_input")
@@ -973,7 +928,7 @@ fun NewsDeskScreen(
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (createBilingualTwin) "Generate Tamil + EN Twins" else "Generate 8-Part ${selectedStyle.label}")
+                    Text(if (createBilingualTwin) "Generate Tamil + EN Twins" else "Create Script")
                 }
             }
         }
@@ -1027,12 +982,13 @@ private fun NewsArticleCard(
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
                     if (multiSelectMode) {
                         Icon(
                             imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                            contentDescription = if (isSelected) "Selected for research" else "Select for research",
+                            contentDescription = if (isSelected) "Selected for fact check" else "Select for fact check",
                             tint = if (isSelected) StudioGreen else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1056,18 +1012,30 @@ private fun NewsArticleCard(
                         }
                     }
                     Text(
-                        text = article.source,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "${article.source} • ${article.publishedLabel}",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = article.publishedLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (article.link.startsWith("https://")) {
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.link)))
+                            }
+                        },
+                        modifier = Modifier.testTag("open_article_source_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Read original article",
+                            tint = VoiceCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
 
             Row(
@@ -1086,30 +1054,16 @@ private fun NewsArticleCard(
                 val fallbackRes = presetDrawableRes(bgPreset)
                 val fallbackPainter = painterResource(fallbackRes)
                 val hasLiveImage = article.imageUrl.startsWith("https://")
-                Box(modifier = Modifier.size(width = 74.dp, height = 88.dp)) {
-                    AsyncImage(
-                        model = if (hasLiveImage) article.imageUrl else fallbackRes,
-                        contentDescription = "${article.source} news image",
-                        placeholder = fallbackPainter,
-                        error = fallbackPainter,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
-                    )
-                    if (hasLiveImage) {
-                        Surface(
-                            color = Color(0xCC0B0E14),
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
-                        ) {
-                            Text(
-                                text = "LIVE PHOTO",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioGreen,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                }
+                AsyncImage(
+                    model = if (hasLiveImage) article.imageUrl else fallbackRes,
+                    contentDescription = "${article.source} story image",
+                    placeholder = fallbackPainter,
+                    error = fallbackPainter,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 76.dp, height = 84.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = article.title,
@@ -1124,57 +1078,11 @@ private fun NewsArticleCard(
                         Text(
                             text = article.summary,
                             fontFamily = scriptFontFamilyFor(article.summary),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Source: ${article.source}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${article.publishedLabel} • ${article.category}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (article.link.startsWith("https://")) {
-                        IconButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.link)))
-                                }
-                            },
-                            modifier = Modifier.testTag("open_article_source_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = "Open original article source",
-                                tint = VoiceCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                     }
                 }
             }
@@ -1184,18 +1092,19 @@ private fun NewsArticleCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
                     Text(
-                        text = "${insight.recommendedHook.shortLabel} hook • ${insight.recommendedLength.label}",
+                        text = "${article.category} • Best post ${insight.bestPostingSlot}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = VoiceCyan,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
-                        Text("Best post: ${insight.bestPostingSlot}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Button(
@@ -1205,13 +1114,13 @@ private fun NewsArticleCard(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier.height(48.dp).testTag("create_short_from_article_button")
                 ) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = "Generate Script", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = when {
                             isBilingualTwin -> "Make TA+EN"
                             selectedMode != VideoFormatMode.SHORT -> "Make $selectedLengthLabel"
-                            else -> "Make Script"
+                            else -> "Create Video"
                         },
                         style = MaterialTheme.typography.labelLarge
                     )

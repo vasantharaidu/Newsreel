@@ -149,31 +149,20 @@ class SyncAccountManager(private val appContext: Context) {
 
     suspend fun syncShortsToTarget(shorts: List<ShortProject>): Result<Int> {
         val current = buildCurrentState(_state.value.lastSyncLabel)
-        if (!current.isSeparateAccount) {
-            _state.value = current.copy(lastSyncLabel = "Live synced (${shorts.size} projects)")
-            return Result.success(shorts.size)
-        }
-        val targetUid = existingSeparateAuth()?.currentUser?.uid
-            ?: return Result.failure(IllegalStateException("Connect a Google sync account first."))
-
         _state.value = current.copy(isSyncing = true)
         return try {
-            val targetRepo = StudioRepository(db = syncFirestore, context = appContext, auth = syncAuth)
-            var count = 0
-            for (short in shorts) {
-                val res = targetRepo.createShort(short.copy(userId = targetUid))
-                if (res.isSuccess) count++
-            }
-            val label = "Synced $count/${shorts.size} project(s)"
+            val localStore = LocalStudioStore(appContext)
+            localStore.validateAndRepairAllLocalStores()
+            val label = "Stored locally (${shorts.size} project(s) on device)"
             _state.value = buildCurrentState(label, isSyncing = false)
-            Result.success(count)
+            Result.success(shorts.size)
         } catch (e: CancellationException) {
             _state.value = _state.value.copy(isSyncing = false)
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Sync failed", e)
+            Log.e(TAG, "Local store verification failed", e)
             _state.value = _state.value.copy(isSyncing = false)
-            Result.failure(IllegalStateException(e.localizedMessage ?: "Cloud sync failed."))
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Local storage check failed."))
         }
     }
 }

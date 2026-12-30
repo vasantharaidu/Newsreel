@@ -22,22 +22,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,6 +71,9 @@ import com.example.ui.components.CrashDiagnosticsCard
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.theme.BroadcastRed
 import com.example.ui.theme.CaptionAmber
+import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.StudioGreen
+import com.example.ui.theme.VoiceCyan
 
 @Composable
 fun SettingsScreen(
@@ -123,7 +130,7 @@ fun SettingsScreen(
                 }
                 StudioSectionHeader(
                     title = "Studio Settings",
-                    subtitle = "Appearance, defaults, Brand Kit, sync & diagnostics",
+                    subtitle = "Appearance, defaults, local storage & crash diagnostics",
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -301,11 +308,9 @@ fun SettingsScreen(
         }
 
         item {
-            DualGoogleSyncCard(
+            LocalStorageStatusCard(
                 syncState = syncAccountState,
-                onConnectDifferent = onConnectSeparateSyncAccount,
-                onUseSameAsLogin = onUseSameSyncAccount,
-                onSyncNow = onSyncAllProjectsNow
+                onVerifyLocalStorage = onSyncAllProjectsNow
             )
         }
 
@@ -360,6 +365,92 @@ fun SettingsScreen(
                 Icon(Icons.Filled.Logout, contentDescription = null, tint = BroadcastRed)
                 Spacer(Modifier.width(8.dp))
                 Text("Sign Out", color = BroadcastRed)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalStorageStatusCard(
+    syncState: SyncAccountState,
+    onVerifyLocalStorage: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.Storage, contentDescription = "Local device storage", tint = StudioGreen)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Private On-Device Storage",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Scripts, audio, videos & exports stay on your device (never uploaded to DB)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioGreen
+                    )
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Signed-in Account: ${syncState.loginEmail.ifBlank { "Google Account" }}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = InkPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Database policy: Crash diagnostics only (auto-fixed by triggers)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VoiceCyan
+                    )
+                    if (syncState.lastSyncLabel.isNotBlank()) {
+                        Text(
+                            text = "Last verified: ${syncState.lastSyncLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioGreen
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = onVerifyLocalStorage,
+                enabled = !syncState.isSyncing,
+                colors = ButtonDefaults.buttonColors(containerColor = VoiceCyan, contentColor = Color(0xFF04141A)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("sync_all_projects_now_button")
+            ) {
+                if (syncState.isSyncing) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFF04141A), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Checking Local Files…")
+                } else {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Verify Local Projects & Repair Storage")
+                }
             }
         }
     }

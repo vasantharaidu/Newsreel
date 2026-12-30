@@ -9,7 +9,10 @@ const fs = require("node:fs");
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_news_01";
+const ALICE_EMAIL = "alice@example.com";
 const BOB_UID = "bob_news_02";
+const ADMIN_UID = "admin_owner_01";
+const ADMIN_EMAIL = "vasantharaidu@gmail.com";
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
@@ -37,184 +40,189 @@ beforeEach(async () => {
   }
 });
 
-function sampleShort(userId, now) {
-  return {
-    userId,
-    title: "Chennai Metro Phase 2 Update",
-    sourceHeadline: "Chennai Metro Phase 2 corridor completes key trial run",
-    sourceUrl: "https://example.com/news/metro",
-    sourceName: "The Hindu",
-    sourceAuthor: "Staff Reporter",
-    sourcePublishedLabel: "2h ago",
-    sourceImageUrl: "https://example.com/images/metro.jpg",
-    sourceImageCredit: "The Hindu",
-    videoFormatMode: "SHORT",
-    language: "BILINGUAL",
-    category: "Tamil Nadu",
-    hook: "Big update for Chennai commuters today!",
-    scriptBody: "சென்னை மெட்ரோ 2ம் கட்ட சோதனை ஓட்டம் வெற்றி. Chennai Metro Phase 2 trial run completed.",
-    cta: "Subscribe for daily Tamil and English news shorts.",
-    youtubeTitle: "Chennai Metro Phase 2 Big Update #Shorts",
-    youtubeDescription: "Latest Tamil and English breaking update on Chennai Metro.",
-    hashtags: ["#TamilNews", "#ChennaiMetro", "#Shorts"],
-    backgroundPreset: "TECH",
-    captions: [
-      { startMs: 0, endMs: 2500, text: "Chennai Metro Phase 2!", accentWord: "Chennai" },
-      { startMs: 2500, endMs: 6000, text: "சோதனை ஓட்டம் வெற்றி", accentWord: "வெற்றி" },
-    ],
-    editConfig: {
-      layoutStyle: "TICKER_BROADCAST",
-      captionAnimation: "POP_SCALE",
-      sceneMotion: "KEN_BURNS_ZOOM",
-      captionAccentColor: "AMBER_GOLD",
-      musicTrack: "BREAKING_PULSE",
-      customMusicFileName: "",
-      musicVolume: 0.22,
-      voiceVolume: 1.0,
-      autoDuckMusic: true,
-      captionScale: 1.0,
-      playbackSpeed: 1.0,
-      showTickerBar: true,
-      showProgressBar: true,
-      showWaveform: true,
+function sampleCrashLog(userId, now, overrides = {}) {
+  return Object.assign(
+    {
+      userId,
+      exceptionType: "java.lang.OutOfMemoryError",
+      message: "Failed to allocate video frame buffer",
+      stackTrace: "at com.example.data.YouTubeVideoRenderer.render(YouTubeVideoRenderer.kt:120)",
+      threadName: "DefaultDispatcher-worker-1",
+      isFatal: false,
+      appVersionName: "1.0",
+      appVersionCode: 1,
+      deviceManufacturer: "Google",
+      deviceModel: "Pixel 8",
+      androidRelease: "15",
+      sdkInt: 35,
+      supportedAbis: "arm64-v8a",
+      lastScreen: "Export",
+      lastAction: "Render 4K MP4",
+      occurredAtMs: Date.now() - 5000,
+      diagnosisCategory: "RENDER_CODEC_OOM",
+      diagnosisSummary: "High-resolution video encoding exceeded device codec/heap memory.",
+      rectificationAction: "Stepped default render quality down to 1080p @ 30fps and cleared stalled checkpoint.",
+      rectificationStatus: "AUTO_RECTIFIED",
+      autoTriggerSource: "STARTUP_AUTO_TRIGGER",
+      rectifiedAtMs: Date.now() - 1000,
+      autoRectified: true,
+      createdAt: now,
+      updatedAt: now,
     },
-    localVoiceoverReady: false,
-    audioDurationMs: 32000,
-    status: "SCRIPT_READY",
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function sampleVoiceProfile(userId, now) {
-  return {
-    userId,
-    displayName: "My News Anchor Voice",
-    provider: "ELEVENLABS",
-    preferredLanguage: "BILINGUAL",
-    elevenLabsVoiceId: "voice_abc123",
-    sampleFileName: "my_sample.m4a",
-    stability: 0.5,
-    similarityBoost: 0.78,
-    sampleDurationMs: 45000,
-    status: "READY",
-    createdAt: now,
-    updatedAt: now,
-  };
+    overrides
+  );
 }
 
 test("Unauthenticated users cannot read or write any collection", async () => {
   const unauth = testEnv.unauthenticatedContext().firestore();
   const now = new Date(Date.now() - 1000);
   await assertFails(unauth.collection("users").doc(ALICE_UID).collection("shorts").get());
-  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("shorts").doc("s1").set(sampleShort(ALICE_UID, now)));
-  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("voice_profiles").doc("v1").set(sampleVoiceProfile(ALICE_UID, now)));
+  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("crash_logs").get());
+  await assertFails(
+    unauth.collection("users").doc(ALICE_UID).collection("crash_logs").doc("c1").set(sampleCrashLog(ALICE_UID, now))
+  );
+  await assertFails(unauth.collection("access_requests").doc(ALICE_UID).get());
 });
 
-test("Owner can create, list, partially update, and delete shorts", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+test("User-generated files (shorts, voice_profiles, exports) are strictly blocked from Firestore", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertFails(alice.collection("users").doc(ALICE_UID).collection("shorts").get());
+  await assertFails(alice.collection("users").doc(ALICE_UID).collection("shorts").doc("s1").set({ userId: ALICE_UID, title: "Test", createdAt: now, updatedAt: now }));
+  await assertFails(alice.collection("users").doc(ALICE_UID).collection("voice_profiles").get());
+  await assertFails(alice.collection("users").doc(ALICE_UID).collection("voice_profiles").doc("v1").set({ userId: ALICE_UID, displayName: "Test", createdAt: now, updatedAt: now }));
+  await assertFails(alice.collection("users").doc(ALICE_UID).collection("exports").get());
+  await assertFails(alice.collection("users").doc(ALICE_UID).collection("exports").doc("e1").set({ userId: ALICE_UID, shortId: "s1", createdAt: now, updatedAt: now }));
+
+  // Even admin cannot write user-generated collections to Firestore
+  await assertFails(admin.collection("users").doc(ALICE_UID).collection("shorts").doc("s2").set({ userId: ALICE_UID, title: "Test", createdAt: now, updatedAt: now }));
+});
+
+test("Owner can log auto-rectified crashes and reconcile pending cloud crash logs", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
   const created = new Date(Date.now() - 10000);
-  const shortRef = alice.collection("users").doc(ALICE_UID).collection("shorts").doc("short_1");
+  const crashRef = alice.collection("users").doc(ALICE_UID).collection("crash_logs").doc("crash_01");
 
-  await assertSucceeds(shortRef.set(sampleShort(ALICE_UID, created)));
-  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("shorts").get());
-
+  // Create crash log with pending status
   await assertSucceeds(
-    shortRef.update({
-      localVoiceoverReady: true,
-      audioFileName: "short_1_voice.m4a",
-      audioDurationMs: 42000,
-      status: "VOICE_READY",
-      updatedAt: new Date(Date.now() - 1000),
+    crashRef.set(
+      sampleCrashLog(ALICE_UID, created, {
+        rectificationStatus: "PENDING",
+        autoRectified: false,
+        diagnosisSummary: "",
+        rectificationAction: "",
+      })
+    )
+  );
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("crash_logs").get());
+
+  // Auto-trigger reconciles rectification fields
+  await assertSucceeds(
+    crashRef.update({
+      diagnosisCategory: "RENDER_CODEC_OOM",
+      diagnosisSummary: "Auto-diagnosed codec OOM",
+      rectificationAction: "Stepped down quality to 1080p",
+      rectificationStatus: "AUTO_RECTIFIED",
+      autoTriggerSource: "CLOUD_RECONCILE_TRIGGER",
+      rectifiedAtMs: Date.now() - 1000,
+      autoRectified: true,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Reject immutable createdAt modification
+  // Reject immutable field tampering on update
   await assertFails(
-    shortRef.update({
+    crashRef.update({
       createdAt: new Date(Date.now() - 500),
       updatedAt: new Date(Date.now() - 500),
     })
   );
-
-  // Reject @DocumentId `id` field injection on create
-  const withId = Object.assign({}, sampleShort(ALICE_UID, created), { id: "short_2" });
   await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("shorts").doc("short_2").set(withId)
+    crashRef.update({
+      exceptionType: "TamperedException",
+      updatedAt: new Date(Date.now() - 500),
+    })
   );
 
-  // Reject future timestamp
+  // Reject future timestamp on create
   await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("shorts").doc("short_future").set(
-      sampleShort(ALICE_UID, new Date(Date.now() + 60000))
+    alice.collection("users").doc(ALICE_UID).collection("crash_logs").doc("crash_future").set(
+      sampleCrashLog(ALICE_UID, new Date(Date.now() + 60000))
     )
   );
 
-  await assertSucceeds(shortRef.delete());
+  // Reject @DocumentId field injection on create
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("crash_logs").doc("crash_id").set(
+      sampleCrashLog(ALICE_UID, created, { id: "crash_id" })
+    )
+  );
+
+  await assertSucceeds(crashRef.delete());
 });
 
-test("Cross-user access is strictly blocked", async () => {
-  const now = new Date(Date.now() - 5000);
+test("Cross-user crash log access is blocked while admin can inspect", async () => {
+  const created = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("users").doc(BOB_UID).collection("shorts").doc("bob_short").set(sampleShort(BOB_UID, now));
-    await ctx.firestore().collection("users").doc(BOB_UID).collection("voice_profiles").doc("bob_voice").set(sampleVoiceProfile(BOB_UID, now));
+    await ctx.firestore().collection("users").doc(BOB_UID).collection("crash_logs").doc("bob_crash").set(
+      sampleCrashLog(BOB_UID, created)
+    );
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertFails(alice.collection("users").doc(BOB_UID).collection("shorts").get());
-  await assertFails(alice.collection("users").doc(BOB_UID).collection("shorts").doc("bob_short").get());
-  await assertFails(alice.collection("users").doc(BOB_UID).collection("voice_profiles").doc("bob_voice").get());
-  await assertFails(alice.collection("users").doc(BOB_UID).collection("shorts").doc("bob_short").update({ title: "Hijacked", updatedAt: now }));
+  const alice = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  await assertFails(alice.collection("users").doc(BOB_UID).collection("crash_logs").get());
+  await assertFails(alice.collection("users").doc(BOB_UID).collection("crash_logs").doc("bob_crash").get());
+  await assertFails(alice.collection("users").doc(BOB_UID).collection("crash_logs").doc("bob_crash").update({
+    autoRectified: false,
+    updatedAt: created,
+  }));
+
+  await assertSucceeds(admin.collection("users").doc(BOB_UID).collection("crash_logs").doc("bob_crash").get());
 });
 
-test("Owner can manage voice profiles and create validated export records", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+test("Access requests enforce owner pending creation and admin approval", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
   const now = new Date(Date.now() - 5000);
+  const reqRef = alice.collection("access_requests").doc(ALICE_UID);
 
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("voice_profiles").doc("voice_1").set(sampleVoiceProfile(ALICE_UID, now))
-  );
-
-  // Export without parent short fails
+  // Cannot self-approve
   await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("exports").doc("exp_orphan").set({
+    reqRef.set({
       userId: ALICE_UID,
-      shortId: "missing_short",
-      formatKey: "SHORTS_9_16",
-      width: 1080,
-      height: 1920,
-      durationMs: 32000,
-      fileName: "short_9_16.mp4",
+      email: ALICE_EMAIL,
+      displayName: "Alice",
+      note: "Please approve",
+      status: "APPROVED",
+      requestedAtMs: Date.now() - 5000,
       createdAt: now,
       updatedAt: now,
     })
   );
 
-  // Create parent short then export record
   await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("shorts").doc("short_parent").set(sampleShort(ALICE_UID, now))
-  );
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("exports").doc("exp_1").set({
+    reqRef.set({
       userId: ALICE_UID,
-      shortId: "short_parent",
-      formatKey: "SHORTS_9_16",
-      width: 1080,
-      height: 1920,
-      durationMs: 32000,
-      fileName: "short_9_16.mp4",
-      srtFileName: "short_9_16.srt",
-      vttFileName: "short_9_16.vtt",
+      email: ALICE_EMAIL,
+      displayName: "Alice",
+      note: "Please approve",
+      status: "PENDING",
+      requestedAtMs: Date.now() - 5000,
       createdAt: now,
       updatedAt: now,
     })
   );
 
-  // Reject ghost field shadow update on voice profile
-  await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("voice_profiles").doc("voice_1").update({
-      isVerified: true,
-      updatedAt: new Date(Date.now() - 500),
+  await assertSucceeds(
+    admin.collection("access_requests").doc(ALICE_UID).update({
+      status: "APPROVED",
+      reviewedBy: ADMIN_EMAIL,
+      adminNote: "Welcome",
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 });

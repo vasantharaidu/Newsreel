@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,22 +27,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -49,8 +49,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoFile
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.ViewQuilt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,7 +64,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -74,7 +71,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -83,13 +82,17 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.BackgroundPreset
 import com.example.data.CaptionAccentColor
 import com.example.data.CaptionAnimation
@@ -111,7 +114,6 @@ import com.example.data.UiState
 import com.example.data.VideoEditConfig
 import com.example.data.VideoLayoutStyle
 import com.example.data.YouTubeFormat
-import coil.compose.AsyncImage
 import com.example.ui.components.EightPartScriptEditorSection
 import com.example.ui.components.ImportedVideoSection
 import com.example.ui.components.PresentationSlidesSection
@@ -126,11 +128,6 @@ import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.scriptFontFamilyFor
 import kotlinx.coroutines.delay
-
-private enum class StudioMode(val label: String) {
-    QUICK("Quick Mode"),
-    PRO("Pro Studio")
-}
 
 private data class EditorSnapshot(
     val config: VideoEditConfig,
@@ -171,8 +168,8 @@ fun ShortEditorScreen(
     onUpdateImportedVideoEdits: (String, Long, Long, Int, String) -> Unit,
     onAnalyzeImportedVideo: (ShortProject) -> Unit,
     onToggleMusicPreview: (MusicTrack, Float) -> Unit,
-    onImportCustomMusic: (String, VideoEditConfig, android.net.Uri) -> Unit,
-    onImportCustomImage: (String, VideoEditConfig, android.net.Uri) -> Unit,
+    onImportCustomMusic: (String, VideoEditConfig, Uri) -> Unit,
+    onImportCustomImage: (String, VideoEditConfig, Uri) -> Unit,
     onSearchSafePhotos: (String) -> Unit,
     onApplySafePhoto: (ShortProject, VideoEditConfig, SafeRealPhoto) -> Unit,
     isBuildingSlideshow: Boolean,
@@ -186,20 +183,22 @@ fun ShortEditorScreen(
     if (activeShort == null) {
         StudioEmptyState(
             icon = Icons.Filled.ViewQuilt,
-            title = "Select or generate a Short",
-            subtitle = "Pick a Tamil or English news headline on the News Desk tab to launch the full video editor with layouts, music, and animations.",
+            title = "Select or generate a video",
+            subtitle = "Pick any news story on the Discover tab to open the unified video editor.",
             modifier = Modifier.fillMaxSize()
         )
         return
     }
 
-    var studioMode by remember { mutableStateOf(StudioMode.QUICK) }
     var previewFormat by remember(activeShort.id) {
         mutableStateOf(if (activeShort.isWidescreenVideo) YouTubeFormat.LANDSCAPE_16_9 else YouTubeFormat.SHORTS_9_16)
     }
     var isPlaying by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0.0f) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var scenesSubSection by rememberSaveable { mutableIntStateOf(0) }
+    var showAdvancedLook by remember { mutableStateOf(false) }
+    var showEightPartEditor by remember { mutableStateOf(false) }
     var timelineZoom by remember { mutableFloatStateOf(1.0f) }
 
     var editConfig by remember(activeShort.id) { mutableStateOf(activeShort.editConfig) }
@@ -414,18 +413,13 @@ fun ShortEditorScreen(
         )
     }
 
+    // 4 intuitive plain-English editor sections
     val editorTabs = listOf(
-        "Layout" to Icons.Filled.ViewQuilt,
-        "Motion" to Icons.Filled.Animation,
-        "Style" to Icons.Filled.Palette,
-        "Audio" to Icons.Filled.Tune,
+        "Look" to Icons.Filled.Palette,
         "Script" to Icons.Filled.Edit,
-        "Storyboard" to Icons.Filled.Movie,
-        "Slides" to Icons.Filled.ViewCarousel,
-        "8-Part" to Icons.Filled.Description,
-        "Video" to Icons.Filled.VideoLibrary
+        "Scenes" to Icons.Filled.Movie,
+        "Audio" to Icons.Filled.Tune
     )
-
     val badgeOptions = listOf("BREAKING", "LIVE", "EXCLUSIVE", "UPDATE", "")
 
     LazyColumn(
@@ -433,28 +427,8 @@ fun ShortEditorScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Aspect Ratio Strip
         item {
-            // Top Studio Mode Switcher: Quick Mode (Canva-style) vs Pro Studio Mode (Timeline)
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("studio_mode_switcher")
-            ) {
-                StudioMode.entries.forEachIndexed { index, mode ->
-                    SegmentedButton(
-                        selected = studioMode == mode,
-                        onClick = { studioMode = mode },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = StudioMode.entries.size),
-                        modifier = Modifier.testTag("studio_mode_${mode.name.lowercase()}")
-                    ) {
-                        Text(mode.label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-
-        item {
-            // Format Ratio Selector Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -478,8 +452,8 @@ fun ShortEditorScreen(
             }
         }
 
+        // Live Video Preview
         item {
-            // Interactive Live Preview Canvas
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -495,58 +469,91 @@ fun ShortEditorScreen(
                         Modifier.fillMaxWidth()
                     } else {
                         Modifier
-                            .heightIn(max = 310.dp)
-                            .fillMaxWidth(if (previewFormat == YouTubeFormat.SHORTS_9_16) 0.56f else 0.72f)
+                            .heightIn(max = 290.dp)
+                            .fillMaxWidth(if (previewFormat == YouTubeFormat.SHORTS_9_16) 0.54f else 0.70f)
                     }
                 )
             }
         }
 
+        // Playback Bar + Next Step Actions
         item {
-            // Playback Transport Bar & Timeline Scrub
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                shape = MaterialTheme.shapes.medium
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.medium
                 ) {
-                    IconButton(
-                        onClick = { isPlaying = !isPlaying },
-                        modifier = Modifier.testTag("editor_play_pause_button")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause preview" else "Play preview",
-                            tint = InkPrimary
+                        IconButton(
+                            onClick = { isPlaying = !isPlaying },
+                            modifier = Modifier.testTag("editor_play_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause preview" else "Play preview",
+                                tint = InkPrimary
+                            )
+                        }
+                        Slider(
+                            value = progress,
+                            onValueChange = {
+                                isPlaying = false
+                                progress = it
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${(progress * (previewShort.audioDurationMs / 1000f)).toInt()}s / ${previewShort.audioDurationMs / 1000}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VoiceCyan,
+                            modifier = Modifier.padding(end = 6.dp)
                         )
                     }
-                    Slider(
-                        value = progress,
-                        onValueChange = {
-                            isPlaying = false
-                            progress = it
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${(progress * (previewShort.audioDurationMs / 1000f)).toInt()}s / ${previewShort.audioDurationMs / 1000}s",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VoiceCyan,
-                        modifier = Modifier.padding(end = 6.dp)
-                    )
+                }
+
+                // Clear primary next-step buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenVoiceStudio,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("editor_open_voice_button")
+                    ) {
+                        Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (activeShort.localVoiceoverReady) "Voice Ready" else "2. Add Voice")
+                    }
+                    Button(
+                        onClick = onOpenExportHub,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("editor_open_export_button")
+                    ) {
+                        Icon(Icons.Filled.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("3. Export Video")
+                    }
                 }
             }
         }
 
+        // Source & Length Summary Pill
         item {
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            val ctx = LocalContext.current
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -559,32 +566,21 @@ fun ShortEditorScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         val formatLabel = when {
-                            activeShort.isFullVideo -> "FULL VIDEO (8m+)"
-                            activeShort.isNewsline -> "NEWSLINE (4–6m)"
-                            else -> "SHORT (1m+)"
+                            activeShort.isFullVideo -> "FULL VIDEO"
+                            activeShort.isNewsline -> "NEWSLINE"
+                            else -> "SHORT"
                         }
                         Text(
                             text = "$formatLabel • ${activeShort.wordCount} words • ${activeShort.estimatedMinutesLabel}",
                             style = MaterialTheme.typography.labelLarge,
                             color = CaptionAmber
                         )
-                        val srcLabel = activeShort.sourceName.ifBlank { "Custom News Desk" }
-                        val authorPart = if (activeShort.sourceAuthor.isNotBlank()) " • By ${activeShort.sourceAuthor}" else ""
-                        val timePart = if (activeShort.sourcePublishedLabel.isNotBlank()) " • ${activeShort.sourcePublishedLabel}" else ""
                         Text(
-                            text = "Source: $srcLabel$authorPart$timePart",
+                            text = "Source: ${activeShort.sourceName.ifBlank { "Custom Desk" }}${if (activeShort.sourcePublishedLabel.isNotBlank()) " • ${activeShort.sourcePublishedLabel}" else ""}",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkPrimary,
-                            maxLines = 2
+                            maxLines = 1
                         )
-                        if (activeShort.sourceImageCredit.isNotBlank()) {
-                            Text(
-                                text = "Image credit: ${activeShort.sourceImageCredit}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = VoiceCyan,
-                                maxLines = 1
-                            )
-                        }
                     }
                     if (activeShort.sourceUrl.startsWith("https://")) {
                         IconButton(
@@ -606,9 +602,28 @@ fun ShortEditorScreen(
             }
         }
 
-        if (studioMode == StudioMode.QUICK) {
+        // 4 Clear Editor Tabs
+        item {
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.primary
+            ) {
+                editorTabs.forEachIndexed { idx, (label, icon) ->
+                    Tab(
+                        selected = selectedTab == idx,
+                        onClick = { selectedTab = idx },
+                        text = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge) },
+                        icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.testTag("editor_tab_${label.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        // TAB 0: LOOK & STYLE (Templates, Photos/Slideshow, Captions Appearance, Motion/Color)
+        if (selectedTab == 0) {
             item {
-                // Canva-Style 1-Click News Templates
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.large,
@@ -635,7 +650,7 @@ fun ShortEditorScreen(
                                         color = if (selected) Color(tpl.accentHex) else StudioBorder
                                     ),
                                     modifier = Modifier
-                                        .width(156.dp)
+                                        .width(152.dp)
                                         .clickable { applyTemplatePreset(tpl) }
                                         .testTag("template_card_${tpl.name.lowercase()}")
                                 ) {
@@ -650,28 +665,16 @@ fun ShortEditorScreen(
                                                 .clip(RoundedCornerShape(2.dp))
                                                 .background(Color(tpl.accentHex))
                                         )
-                                        Text(
-                                            text = tpl.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = InkPrimary,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = tpl.subtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
+                                        Text(tpl.label, style = MaterialTheme.typography.titleSmall, color = InkPrimary, maxLines = 1)
+                                        Text(tpl.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                     }
                                 }
                             }
                         }
 
-                        Text("Broadcast Badge", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+                        Text("Top Broadcast Badge", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             badgeOptions.forEach { badge ->
@@ -685,18 +688,36 @@ fun ShortEditorScreen(
                             }
                         }
 
-                        ToggleRow("9:16 YouTube Shorts Safe Zones", editConfig.showSafeZones) {
-                            applyConfig(editConfig.copy(showSafeZones = it))
+                        Text("Caption Highlight Color", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CaptionAccentColor.entries.forEach { c ->
+                                val selected = editConfig.accentColorEnum == c
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(c.hex))
+                                        .border(
+                                            width = if (selected) 3.dp else 1.dp,
+                                            color = if (selected) InkPrimary else StudioBorder,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { applyConfig(editConfig.copy(captionAccentColor = c.name)) }
+                                )
+                            }
                         }
-                        ToggleRow("Karaoke Word-Highlight Captions", editConfig.karaokeCaptions) {
+
+                        ToggleRow("Karaoke Word Highlight", editConfig.karaokeCaptions) {
                             applyConfig(editConfig.copy(karaokeCaptions = it))
+                        }
+                        ToggleRow("Show Shorts Safe Area Guides", editConfig.showSafeZones) {
+                            applyConfig(editConfig.copy(showSafeZones = it))
                         }
                     }
                 }
             }
 
             item {
-                // Visual Gallery + Multi-Scene Slideshow + Zero-Permission Photo Picker Card
                 VisualGalleryCard(
                     selectedPreset = preset,
                     customImageFileName = editConfig.customImageFileName,
@@ -711,23 +732,304 @@ fun ShortEditorScreen(
                         onSaveContent(activeShort.id, hook, scriptBody, cta, youtubeTitle, thumbnailHook, p, captions)
                     },
                     onPickPhoto = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     onSearchRealFreePhotos = ::openSafePhotoBrowser,
                     onAutoBuildSlideshow = { onAutoBuildSlideshow(activeShort, editConfig) },
                     onToggleSlideshow = { enabled -> applyConfig(editConfig.copy(slideshowEnabled = enabled)) },
                     onRemoveSlideshowImage = { fileName -> onRemoveSlideshowImage(activeShort.id, editConfig, fileName) },
-                    onClearCustomPhoto = {
-                        applyConfig(editConfig.copy(customImageFileName = ""))
-                    },
+                    onClearCustomPhoto = { applyConfig(editConfig.copy(customImageFileName = "")) },
                     onApplyBrandKit = { onApplyBrandKit(activeShort.id, editConfig) }
                 )
             }
 
+            // Expandable Fine-Tuning Controls (Motion, Layout, Typography, Color Grade)
             item {
-                // Viewer Question & A/B Poll Card
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAdvancedLook = !showAdvancedLook },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Fine-Tune Motion, Fonts & Color", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                                Text("Layout style, caption position, animations, speed & color grade", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(
+                                imageVector = if (showAdvancedLook) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (showAdvancedLook) "Hide fine tuning" else "Show fine tuning",
+                                tint = CaptionAmber
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showAdvancedLook) {
+                            Column(
+                                modifier = Modifier.padding(top = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Frame Layout", style = MaterialTheme.typography.labelLarge, color = CaptionAmber)
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    VideoLayoutStyle.entries.forEach { style ->
+                                        FilterChip(
+                                            selected = editConfig.layoutEnum == style,
+                                            onClick = { applyConfig(editConfig.copy(layoutStyle = style.name)) },
+                                            label = { Text(style.label) }
+                                        )
+                                    }
+                                }
+
+                                Text("Caption Position & Typography", style = MaterialTheme.typography.labelLarge, color = CaptionAmber)
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CaptionPosition.entries.forEach { pos ->
+                                        FilterChip(
+                                            selected = workspace.captionPosition == pos,
+                                            onClick = { onUpdateCaptionStyling(activeShort.id, pos, workspace.captionFontStyle) },
+                                            label = { Text(pos.label) },
+                                            modifier = Modifier.testTag("caption_pos_${pos.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CaptionFontStyle.entries.forEach { font ->
+                                        FilterChip(
+                                            selected = workspace.captionFontStyle == font,
+                                            onClick = { onUpdateCaptionStyling(activeShort.id, workspace.captionPosition, font) },
+                                            label = { Text(font.label) },
+                                            modifier = Modifier.testTag("caption_font_${font.name.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                Text("Caption Size: ${(editConfig.captionScale * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+                                Slider(
+                                    value = editConfig.captionScale.toFloat(),
+                                    onValueChange = { applyConfig(editConfig.copy(captionScale = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = 0.8f..1.35f
+                                )
+
+                                Text("Caption Animation", style = MaterialTheme.typography.labelLarge, color = CaptionAmber)
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CaptionAnimation.entries.forEach { anim ->
+                                        FilterChip(
+                                            selected = editConfig.animationEnum == anim,
+                                            onClick = { applyConfig(editConfig.copy(captionAnimation = anim.name)) },
+                                            label = { Text(anim.label) }
+                                        )
+                                    }
+                                }
+
+                                Text("Camera Motion & Color Look", style = MaterialTheme.typography.labelLarge, color = CaptionAmber)
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SceneMotion.entries.forEach { m ->
+                                        FilterChip(
+                                            selected = editConfig.motionEnum == m,
+                                            onClick = { applyConfig(editConfig.copy(sceneMotion = m.name)) },
+                                            label = { Text(m.label) }
+                                        )
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ColorFilterPreset.entries.forEach { cf ->
+                                        FilterChip(
+                                            selected = editConfig.filterEnum == cf,
+                                            onClick = { applyConfig(editConfig.copy(colorFilter = cf.name)) },
+                                            label = { Text(cf.label) }
+                                        )
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TransitionStyle.entries.forEach { tr ->
+                                        FilterChip(
+                                            selected = editConfig.transitionEnum == tr,
+                                            onClick = { applyConfig(editConfig.copy(transitionStyle = tr.name)) },
+                                            label = { Text(tr.label) }
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Brightness / Contrast / Saturation", style = MaterialTheme.typography.labelLarge, color = VoiceCyan)
+                                    TextButton(
+                                        onClick = {
+                                            applyConfig(
+                                                editConfig.copy(
+                                                    brightnessAdjust = 0.0,
+                                                    contrastAdjust = 1.0,
+                                                    saturationAdjust = 1.0,
+                                                    overlayOpacity = 0.85
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                }
+                                Slider(
+                                    value = editConfig.brightnessAdjust.toFloat().coerceIn(-0.4f, 0.4f),
+                                    onValueChange = { applyConfig(editConfig.copy(brightnessAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = -0.4f..0.4f
+                                )
+                                Slider(
+                                    value = editConfig.contrastAdjust.toFloat().coerceIn(0.6f, 1.5f),
+                                    onValueChange = { applyConfig(editConfig.copy(contrastAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = 0.6f..1.5f
+                                )
+                                Slider(
+                                    value = editConfig.saturationAdjust.toFloat().coerceIn(0.2f, 1.8f),
+                                    onValueChange = { applyConfig(editConfig.copy(saturationAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = 0.2f..1.8f
+                                )
+                                Slider(
+                                    value = editConfig.overlayOpacity.toFloat().coerceIn(0.2f, 1f),
+                                    onValueChange = { applyConfig(editConfig.copy(overlayOpacity = it.toDouble()), recordUndo = false, immediateSync = false) },
+                                    valueRange = 0.2f..1f
+                                )
+
+                                Text("Playback Speed: ${String.format("%.2fx", editConfig.playbackSpeed)}", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0).forEach { spd ->
+                                        FilterChip(
+                                            selected = kotlin.math.abs(editConfig.playbackSpeed - spd) < 0.05,
+                                            onClick = { applyConfig(editConfig.copy(playbackSpeed = spd)) },
+                                            label = { Text("${spd}x") }
+                                        )
+                                    }
+                                }
+
+                                ToggleRow("Intro Bumper Animation", editConfig.introBumperEnabled) { applyConfig(editConfig.copy(introBumperEnabled = it)) }
+                                ToggleRow("Outro Subscribe Bumper", editConfig.outroBumperEnabled) { applyConfig(editConfig.copy(outroBumperEnabled = it)) }
+                                ToggleRow("Show News Source Credit Badge", editConfig.showSourceCredit) { applyConfig(editConfig.copy(showSourceCredit = it)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 1: SCRIPT & CAPTIONS (Script fields, Timed Captions, Poll CTA, expandable 8-part)
+        if (selectedTab == 1) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Story Script & YouTube Title", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                        OutlinedTextField(
+                            value = youtubeTitle,
+                            onValueChange = { youtubeTitle = it },
+                            label = { Text("YouTube Video Title") },
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = thumbnailHook,
+                            onValueChange = { thumbnailHook = it },
+                            label = { Text("Thumbnail Headline Text") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = hook,
+                            onValueChange = { hook = it },
+                            label = { Text("Opening Hook (First 3 Seconds)") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = scriptBody,
+                            onValueChange = { scriptBody = it },
+                            label = { Text("Narration Script (Tamil / English)") },
+                            minLines = 3,
+                            maxLines = 7,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = scriptFontFamilyFor(scriptBody)),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = cta,
+                            onValueChange = { cta = it },
+                            label = { Text("Closing Call to Action") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("On-Screen Captions (${captions.size})", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                            IconButton(
+                                onClick = {
+                                    val start = captions.lastOrNull()?.endMs ?: 0L
+                                    applyCaptions(captions + CaptionSegment(start, start + 3000L, "New caption"))
+                                }
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Add caption line", tint = CaptionAmber)
+                            }
+                        }
+
+                        captions.forEachIndexed { idx, seg ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = seg.text,
+                                    onValueChange = { updated ->
+                                        captions = captions.toMutableList().also {
+                                            it[idx] = seg.copy(text = updated)
+                                        }
+                                    },
+                                    label = { Text("${seg.startMs / 1000}s–${seg.endMs / 1000}s") },
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = scriptFontFamilyFor(seg.text)),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (captions.size > 1) {
+                                            applyCaptions(captions.toMutableList().also { it.removeAt(idx) })
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Remove caption line", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                onSaveContent(activeShort.id, hook, scriptBody, cta, youtubeTitle, thumbnailHook, preset, captions)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("save_script_button")
+                        ) {
+                            Icon(Icons.Filled.Save, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Save Script & Captions")
+                        }
+                    }
+                }
+            }
+
+            item {
                 ViewerQuestionEditorCard(
                     enabled = editConfig.showViewerQuestion,
                     question = viewerQuestionInput,
@@ -761,9 +1063,108 @@ fun ShortEditorScreen(
                     }
                 )
             }
-        } else {
+
             item {
-                // KineMaster / PowerDirector-Style 6-Track Pro Timeline
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showEightPartEditor = !showEightPartEditor },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("8-Part News Structure & Snapshots", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                                Text("Edit individual sections (Hook → Context → Watchpoints) or save a draft", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(
+                                imageVector = if (showEightPartEditor) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (showEightPartEditor) "Collapse 8-part editor" else "Expand 8-part editor",
+                                tint = CaptionAmber
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showEightPartEditor) {
+                            Column(modifier = Modifier.padding(top = 12.dp)) {
+                                EightPartScriptEditorSection(
+                                    shortId = activeShort.id,
+                                    eightPart = workspace.eightPartScript,
+                                    onSaveEightPart = { updated -> onSaveEightPartScript(activeShort, updated) },
+                                    onSaveSnapshot = { label -> onSaveVersionSnapshot(activeShort, label) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 2: SCENES & VIDEO (Storyboard, Presentation Slides, Imported Video Clip)
+        if (selectedTab == 2) {
+            item {
+                val sceneModes = listOf("Storyboard", "Slides", "Import Clip")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    sceneModes.forEachIndexed { idx, label ->
+                        SegmentedButton(
+                            selected = scenesSubSection == idx,
+                            onClick = { scenesSubSection = idx },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = sceneModes.size),
+                            modifier = Modifier.testTag("scenes_subtab_$idx")
+                        ) {
+                            Text(label, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        when (scenesSubSection) {
+                            0 -> StoryboardDirectorSection(
+                                workspace = workspace,
+                                isGenerating = isGeneratingStoryboard,
+                                onGenerateStoryboard = { onGenerateStoryboard(activeShort) },
+                                onApproveStoryboard = { approved -> onApproveStoryboard(activeShort.id, approved) },
+                                onUpdateScene = { scene -> onUpdateStoryboardScene(activeShort.id, scene) }
+                            )
+                            1 -> PresentationSlidesSection(
+                                shortId = activeShort.id,
+                                slides = workspace.slides,
+                                onUpsertSlide = { slide -> onUpsertSlide(activeShort.id, slide) },
+                                onDeleteSlide = { slideId -> onDeleteSlide(activeShort.id, slideId) }
+                            )
+                            else -> ImportedVideoSection(
+                                workspace = workspace,
+                                isAnalyzing = isAnalyzingVideo,
+                                onPickVideo = {
+                                    videoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                },
+                                onUpdateVideoEdits = { trimStart, trimEnd, rotDeg, cropMode ->
+                                    onUpdateImportedVideoEdits(activeShort.id, trimStart, trimEnd, rotDeg, cropMode)
+                                },
+                                onAnalyzeVideo = { onAnalyzeImportedVideo(activeShort) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 3: AUDIO & TIMELINE (Multi-track Timeline + Volume + Music Bed + Cleanup)
+        if (selectedTab == 3) {
+            item {
                 ProTimelineEditor(
                     short = previewShort,
                     progress = progress,
@@ -788,83 +1189,6 @@ fun ShortEditorScreen(
                     }
                 )
             }
-        }
-
-        item {
-            // Quick Action Row: Storyboard, Voiceover & Export
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (studioMode == StudioMode.QUICK) {
-                    OutlinedButton(
-                        onClick = {
-                            studioMode = StudioMode.PRO
-                            selectedTab = 5
-                            if (workspace.storyboard.isEmpty() && !isGeneratingStoryboard) {
-                                onGenerateStoryboard(activeShort)
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("quick_open_storyboard_button")
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (workspace.storyboard.isEmpty()) "AI Storyboard, Slides & 3D Map Studio"
-                            else "Open Storyboard (${workspace.storyboard.size} scenes • ${workspace.slides.size} slides)"
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenVoiceStudio,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("editor_open_voice_button")
-                    ) {
-                        Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (activeShort.localVoiceoverReady) "Voice Ready" else "Add Voice")
-                    }
-                    Button(
-                        onClick = onOpenExportHub,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("editor_open_export_button")
-                    ) {
-                        Icon(Icons.Filled.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export All")
-                    }
-                }
-            }
-        }
-
-        if (studioMode == StudioMode.PRO) {
-            item {
-                ScrollableTabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = InkPrimary,
-                    edgePadding = 0.dp
-                ) {
-                    editorTabs.forEachIndexed { idx, (label, icon) ->
-                        Tab(
-                            selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
-                            text = { Text(label, style = MaterialTheme.typography.labelLarge) },
-                            icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp)) },
-                            modifier = Modifier.testTag("editor_tab_${label.lowercase()}")
-                        )
-                    }
-                }
-            }
 
             item {
                 Card(
@@ -874,632 +1198,101 @@ fun ShortEditorScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        when (selectedTab) {
-                            0 -> {
-                                // LAYOUT & TEMPLATES TAB
-                                Text("News Template", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    NewsTemplate.entries.forEach { tpl ->
-                                        FilterChip(
-                                            selected = editConfig.templateEnum == tpl,
-                                            onClick = { applyTemplatePreset(tpl) },
-                                            label = { Text(tpl.label) }
-                                        )
-                                    }
-                                }
+                        Text("Audio Mix & Voice Cleanup", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
 
-                                Text("Frame Layout", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    VideoLayoutStyle.entries.forEach { style ->
-                                        FilterChip(
-                                            selected = editConfig.layoutEnum == style,
-                                            onClick = { applyConfig(editConfig.copy(layoutStyle = style.name)) },
-                                            label = { Text(style.label) }
-                                        )
-                                    }
-                                }
+                        Text(
+                            text = "Voice Volume: ${(editConfig.voiceVolume * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = InkPrimary
+                        )
+                        Slider(
+                            value = editConfig.voiceVolume.toFloat(),
+                            onValueChange = { applyConfig(editConfig.copy(voiceVolume = it.toDouble()), recordUndo = false, immediateSync = false) },
+                            valueRange = 0f..1f
+                        )
 
-                                Text("Studio Background Image", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    BackgroundPreset.entries.forEach { p ->
-                                        FilterChip(
-                                            selected = preset == p && editConfig.customImageFileName.isBlank(),
-                                            onClick = {
-                                                preset = p
-                                                if (editConfig.customImageFileName.isNotBlank()) {
-                                                    applyConfig(editConfig.copy(customImageFileName = ""))
-                                                }
-                                                onSaveContent(activeShort.id, hook, scriptBody, cta, youtubeTitle, thumbnailHook, p, captions)
-                                            },
-                                            label = { Text(p.label) }
-                                        )
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = ::openSafePhotoBrowser,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Search Real Free Photos (PD / CC0)")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        photoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (editConfig.customImageFileName.isNotBlank()) "Change Custom Photo" else "Pick Photo from Device")
-                                }
+                        Text(
+                            text = "Background Music Volume: ${(editConfig.musicVolume * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = InkPrimary
+                        )
+                        Slider(
+                            value = editConfig.musicVolume.toFloat(),
+                            onValueChange = { applyConfig(editConfig.copy(musicVolume = it.toDouble()), recordUndo = false, immediateSync = false) },
+                            valueRange = 0f..0.7f
+                        )
 
-                                Text("Broadcast Badge", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    badgeOptions.forEach { badge ->
-                                        val label = badge.ifBlank { "NONE" }
-                                        FilterChip(
-                                            selected = editConfig.badgeText.equals(badge, ignoreCase = true),
-                                            onClick = { applyConfig(editConfig.copy(badgeText = badge)) },
-                                            label = { Text(label) }
-                                        )
-                                    }
-                                }
+                        ToggleRow("Auto-Lower Music During Voice", editConfig.autoDuckMusic) {
+                            applyConfig(editConfig.copy(autoDuckMusic = it))
+                        }
+                        ToggleRow("Clear Vocals & Noise Reduction", editConfig.presenceBoostEnabled && editConfig.highPassEnabled) {
+                            applyConfig(editConfig.copy(presenceBoostEnabled = it, highPassEnabled = it))
+                        }
+                        ToggleRow("Smooth Fade In / Fade Out", editConfig.fadeInEnabled || editConfig.fadeOutEnabled) {
+                            applyConfig(editConfig.copy(fadeInEnabled = it, fadeOutEnabled = it))
+                        }
 
-                                ToggleRow("9:16 YouTube Shorts Safe Zones", editConfig.showSafeZones) {
-                                    applyConfig(editConfig.copy(showSafeZones = it))
-                                }
-                                ToggleRow("Breaking News Ticker", editConfig.showTickerBar) {
-                                    applyConfig(editConfig.copy(showTickerBar = it))
-                                }
-                                ToggleRow("Animated Audio Spectrum", editConfig.showWaveform) {
-                                    applyConfig(editConfig.copy(showWaveform = it))
-                                }
-                                ToggleRow("Bottom Progress Bar", editConfig.showProgressBar) {
-                                    applyConfig(editConfig.copy(showProgressBar = it))
-                                }
-                            }
-
-                            1 -> {
-                                // MOTION, TRANSITIONS & COLOR FILTERS TAB
-                                Text("Caption Animation", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CaptionAnimation.entries.forEach { anim ->
-                                        FilterChip(
-                                            selected = editConfig.animationEnum == anim,
-                                            onClick = { applyConfig(editConfig.copy(captionAnimation = anim.name)) },
-                                            label = { Text(anim.label) }
-                                        )
-                                    }
-                                }
-
-                                Text("Scene Transition", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    TransitionStyle.entries.forEach { tr ->
-                                        FilterChip(
-                                            selected = editConfig.transitionEnum == tr,
-                                            onClick = { applyConfig(editConfig.copy(transitionStyle = tr.name)) },
-                                            label = { Text(tr.label) },
-                                            modifier = Modifier.testTag("transition_chip_${tr.name.lowercase()}")
-                                        )
-                                    }
-                                }
-
-                                Text("Color Filter Preset", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ColorFilterPreset.entries.forEach { flt ->
-                                        FilterChip(
-                                            selected = editConfig.filterEnum == flt,
-                                            onClick = { applyConfig(editConfig.copy(colorFilter = flt.name)) },
-                                            label = { Text(flt.label) },
-                                            modifier = Modifier.testTag("filter_chip_${flt.name.lowercase()}")
-                                        )
-                                    }
-                                }
-
-                                Text("Background Motion", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SceneMotion.entries.forEach { m ->
-                                        FilterChip(
-                                            selected = editConfig.motionEnum == m,
-                                            onClick = { applyConfig(editConfig.copy(sceneMotion = m.name)) },
-                                            label = { Text(m.label) }
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = "Playback Speed: ${String.format("%.2fx", editConfig.playbackSpeed)}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = InkPrimary
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0).forEach { spd ->
-                                        FilterChip(
-                                            selected = kotlin.math.abs(editConfig.playbackSpeed - spd) < 0.05,
-                                            onClick = { applyConfig(editConfig.copy(playbackSpeed = spd)) },
-                                            label = { Text("${spd}x") }
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Pro Color Grade & Polish", style = MaterialTheme.typography.titleMedium, color = CaptionAmber)
-                                    androidx.compose.material3.TextButton(
-                                        onClick = {
-                                            applyConfig(
-                                                editConfig.copy(
-                                                    brightnessAdjust = 0.0,
-                                                    contrastAdjust = 1.0,
-                                                    saturationAdjust = 1.0,
-                                                    overlayOpacity = 0.85
-                                                )
-                                            )
-                                        },
-                                        modifier = Modifier.height(48.dp)
-                                    ) {
-                                        Text("Reset")
-                                    }
-                                }
-                                Text(
-                                    text = "Brightness: ${String.format("%+.0f%%", editConfig.brightnessAdjust * 100)}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.brightnessAdjust.toFloat().coerceIn(-0.4f, 0.4f),
-                                    onValueChange = { applyConfig(editConfig.copy(brightnessAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = -0.4f..0.4f
-                                )
-                                Text(
-                                    text = "Contrast: ${String.format("%.2fx", editConfig.contrastAdjust)}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.contrastAdjust.toFloat().coerceIn(0.6f, 1.5f),
-                                    onValueChange = { applyConfig(editConfig.copy(contrastAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = 0.6f..1.5f
-                                )
-                                Text(
-                                    text = "Saturation: ${String.format("%.2fx", editConfig.saturationAdjust)}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.saturationAdjust.toFloat().coerceIn(0.2f, 1.8f),
-                                    onValueChange = { applyConfig(editConfig.copy(saturationAdjust = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = 0.2f..1.8f
-                                )
-                                Text(
-                                    text = "Overlay Opacity: ${(editConfig.overlayOpacity * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.overlayOpacity.toFloat().coerceIn(0.2f, 1f),
-                                    onValueChange = { applyConfig(editConfig.copy(overlayOpacity = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = 0.2f..1f
-                                )
-                                ToggleRow("Intro Bumper Animation", editConfig.introBumperEnabled) {
-                                    applyConfig(editConfig.copy(introBumperEnabled = it))
-                                }
-                                ToggleRow("Outro Subscribe Bumper", editConfig.outroBumperEnabled) {
-                                    applyConfig(editConfig.copy(outroBumperEnabled = it))
-                                }
-                                ToggleRow("Show News Source Credit Badge", editConfig.showSourceCredit) {
-                                    applyConfig(editConfig.copy(showSourceCredit = it))
-                                }
-                            }
-
-                            2 -> {
-                                // STYLE & CAPTIONS TAB
-                                Text("Caption Accent Color", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    CaptionAccentColor.entries.forEach { c ->
-                                        val selected = editConfig.accentColorEnum == c
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(c.hex))
-                                                .border(
-                                                    width = if (selected) 3.dp else 1.dp,
-                                                    color = if (selected) InkPrimary else StudioBorder,
-                                                    shape = CircleShape
-                                                )
-                                                .clickable { applyConfig(editConfig.copy(captionAccentColor = c.name)) }
-                                        )
-                                    }
-                                }
-
-                                ToggleRow("Karaoke Word-Highlight Captions", editConfig.karaokeCaptions) {
-                                    applyConfig(editConfig.copy(karaokeCaptions = it))
-                                }
-
-                                Text("Caption Position", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CaptionPosition.entries.forEach { pos ->
-                                        FilterChip(
-                                            selected = workspace.captionPosition == pos,
-                                            onClick = { onUpdateCaptionStyling(activeShort.id, pos, workspace.captionFontStyle) },
-                                            label = { Text(pos.label) },
-                                            modifier = Modifier.testTag("caption_pos_${pos.name.lowercase()}")
-                                        )
-                                    }
-                                }
-
-                                Text("Caption Typography", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CaptionFontStyle.entries.forEach { font ->
-                                        FilterChip(
-                                            selected = workspace.captionFontStyle == font,
-                                            onClick = { onUpdateCaptionStyling(activeShort.id, workspace.captionPosition, font) },
-                                            label = { Text(font.label) },
-                                            modifier = Modifier.testTag("caption_font_${font.name.lowercase()}")
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = "Caption Size: ${(editConfig.captionScale * 100).toInt()}%",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.captionScale.toFloat(),
-                                    onValueChange = { applyConfig(editConfig.copy(captionScale = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = 0.8f..1.35f
-                                )
-
-                                OutlinedTextField(
-                                    value = thumbnailHook,
-                                    onValueChange = { thumbnailHook = it },
-                                    label = { Text("Thumbnail Hook Banner") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                OutlinedTextField(
-                                    value = youtubeTitle,
-                                    onValueChange = { youtubeTitle = it },
-                                    label = { Text("YouTube SEO Title") },
-                                    maxLines = 2,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                Button(
-                                    onClick = {
-                                        onSaveContent(activeShort.id, hook, scriptBody, cta, youtubeTitle, thumbnailHook, preset, captions)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    Icon(Icons.Filled.Save, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Save Style & Title")
-                                }
-                            }
-
-                            3 -> {
-                                // PRO AUDIO STUDIO TAB (Adobe Audition-style EQ & Cleanup + Mixer)
-                                Text("Pro Audio Studio — Voice Cleanup & EQ", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                ToggleRow("High-Pass Filter (Remove Rumble)", editConfig.highPassEnabled) {
-                                    applyConfig(editConfig.copy(highPassEnabled = it))
-                                }
-                                ToggleRow("Presence Boost (Clearer Tamil/EN Vocals)", editConfig.presenceBoostEnabled) {
-                                    applyConfig(editConfig.copy(presenceBoostEnabled = it))
-                                }
-                                ToggleRow("Mute Voiceover Track", editConfig.voiceMuted) {
-                                    applyConfig(editConfig.copy(voiceMuted = it))
-                                }
-                                ToggleRow("Mute Background Music Track", editConfig.musicMuted) {
-                                    applyConfig(editConfig.copy(musicMuted = it))
-                                }
-                                ToggleRow("Auto-Duck Music Under Voice", editConfig.autoDuckMusic) {
-                                    applyConfig(editConfig.copy(autoDuckMusic = it))
-                                }
-                                ToggleRow("Audio Fade In", editConfig.fadeInEnabled) {
-                                    applyConfig(editConfig.copy(fadeInEnabled = it))
-                                }
-                                ToggleRow("Audio Fade Out", editConfig.fadeOutEnabled) {
-                                    applyConfig(editConfig.copy(fadeOutEnabled = it))
-                                }
-
-                                Text(
-                                    text = "Noise Gate Threshold: ${(editConfig.noiseGateLevel * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.noiseGateLevel.toFloat(),
-                                    onValueChange = { applyConfig(editConfig.copy(noiseGateLevel = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = 0f..0.8f
-                                )
-
-                                Text(
-                                    text = "Voiceover Volume: ${(editConfig.voiceVolume * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.voiceVolume.toFloat(),
-                                    onValueChange = { applyConfig(editConfig.copy(voiceVolume = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = 0f..1f
-                                )
-
-                                Text(
-                                    text = "Music Volume: ${(editConfig.musicVolume * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
-                                )
-                                Slider(
-                                    value = editConfig.musicVolume.toFloat(),
-                                    onValueChange = { applyConfig(editConfig.copy(musicVolume = it.toDouble()), recordUndo = false, immediateSync = false) },
-                                    valueRange = 0f..0.7f
-                                )
-
-                                Text("Background Music Bed (Royalty-Free)", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    MusicTrack.entries.forEach { track ->
-                                        val selected = editConfig.musicEnum == track
-                                        Surface(
-                                            color = if (selected) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = androidx.compose.foundation.BorderStroke(
-                                                1.dp,
-                                                if (selected) VoiceCyan else StudioBorder
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { applyConfig(editConfig.copy(musicTrack = track.name)) }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(track.label, style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                                    Text(
-                                                        text = if (track.bpm > 0) "${track.mood} • ${track.bpm} BPM" else track.mood,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                                if (track != MusicTrack.NONE) {
-                                                    IconButton(
-                                                        onClick = {
-                                                            applyConfig(editConfig.copy(musicTrack = track.name))
-                                                            onToggleMusicPreview(track, editConfig.musicVolume.toFloat())
-                                                        }
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (isPreviewingMusic && selected) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                                            contentDescription = "Preview music track",
-                                                            tint = VoiceCyan
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = { musicPicker.launch(arrayOf("audio/*")) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    Icon(Icons.Filled.AudioFile, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        editConfig.customMusicFileName.ifBlank { "Import Custom Music Track" },
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-
-                            4 -> {
-                                // SCRIPT & BEAT TIMELINE TAB
-                                OutlinedTextField(
-                                    value = hook,
-                                    onValueChange = { hook = it },
-                                    label = { Text("Opening Hook (0–3s)") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = scriptBody,
-                                    onValueChange = { scriptBody = it },
-                                    label = { Text("Main Narration Script (Tamil / English)") },
-                                    minLines = 3,
-                                    maxLines = 7,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        fontFamily = scriptFontFamilyFor(scriptBody)
+                        Text("Background Music Track", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MusicTrack.entries.forEach { track ->
+                                val selected = editConfig.musicEnum == track
+                                Surface(
+                                    color = if (selected) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (selected) VoiceCyan else StudioBorder
                                     ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = cta,
-                                    onValueChange = { cta = it },
-                                    label = { Text("Closing CTA") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Caption Timeline Beats (${captions.size})", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
-                                    IconButton(
-                                        onClick = {
-                                            val start = captions.lastOrNull()?.endMs ?: 0L
-                                            applyCaptions(captions + CaptionSegment(start, start + 3000L, "New caption beat"))
-                                        }
-                                    ) {
-                                        Icon(Icons.Filled.Add, contentDescription = "Add caption beat", tint = CaptionAmber)
-                                    }
-                                }
-
-                                captions.forEachIndexed { idx, seg ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = seg.text,
-                                            onValueChange = { updated ->
-                                                captions = captions.toMutableList().also {
-                                                    it[idx] = seg.copy(text = updated)
-                                                }
-                                            },
-                                            label = { Text("${seg.startMs / 1000}s–${seg.endMs / 1000}s") },
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                fontFamily = scriptFontFamilyFor(seg.text)
-                                            ),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                if (captions.size > 1) {
-                                                    applyCaptions(captions.toMutableList().also { it.removeAt(idx) })
-                                                }
-                                            }
-                                        ) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Remove caption beat", tint = MaterialTheme.colorScheme.error)
-                                        }
-                                    }
-                                }
-
-                                Button(
-                                    onClick = {
-                                        onSaveContent(activeShort.id, hook, scriptBody, cta, youtubeTitle, thumbnailHook, preset, captions)
-                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(50.dp)
-                                        .testTag("save_script_button")
+                                        .clickable { applyConfig(editConfig.copy(musicTrack = track.name)) }
                                 ) {
-                                    Icon(Icons.Filled.Save, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Save Script & Captions")
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(track.label, style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                                            Text(
+                                                text = if (track.bpm > 0) "${track.mood} • ${track.bpm} BPM" else track.mood,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (track != MusicTrack.NONE) {
+                                            IconButton(
+                                                onClick = {
+                                                    applyConfig(editConfig.copy(musicTrack = track.name))
+                                                    onToggleMusicPreview(track, editConfig.musicVolume.toFloat())
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isPreviewingMusic && selected) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                                    contentDescription = "Preview music track",
+                                                    tint = VoiceCyan
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                        }
 
-                            5 -> {
-                                StoryboardDirectorSection(
-                                    workspace = workspace,
-                                    isGenerating = isGeneratingStoryboard,
-                                    onGenerateStoryboard = { onGenerateStoryboard(activeShort) },
-                                    onApproveStoryboard = { approved -> onApproveStoryboard(activeShort.id, approved) },
-                                    onUpdateScene = { scene -> onUpdateStoryboardScene(activeShort.id, scene) }
-                                )
-                            }
-
-                            6 -> {
-                                PresentationSlidesSection(
-                                    shortId = activeShort.id,
-                                    slides = workspace.slides,
-                                    onUpsertSlide = { slide -> onUpsertSlide(activeShort.id, slide) },
-                                    onDeleteSlide = { slideId -> onDeleteSlide(activeShort.id, slideId) }
-                                )
-                            }
-
-                            7 -> {
-                                EightPartScriptEditorSection(
-                                    shortId = activeShort.id,
-                                    eightPart = workspace.eightPartScript,
-                                    onSaveEightPart = { updated -> onSaveEightPartScript(activeShort, updated) },
-                                    onSaveSnapshot = { label -> onSaveVersionSnapshot(activeShort, label) }
-                                )
-                            }
-
-                            8 -> {
-                                ImportedVideoSection(
-                                    workspace = workspace,
-                                    isAnalyzing = isAnalyzingVideo,
-                                    onPickVideo = {
-                                        videoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                        )
-                                    },
-                                    onUpdateVideoEdits = { trimStart, trimEnd, rotDeg, cropMode ->
-                                        onUpdateImportedVideoEdits(activeShort.id, trimStart, trimEnd, rotDeg, cropMode)
-                                    },
-                                    onAnalyzeVideo = { onAnalyzeImportedVideo(activeShort) }
-                                )
-                            }
+                        OutlinedButton(
+                            onClick = { musicPicker.launch(arrayOf("audio/*")) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Filled.AudioFile, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                editConfig.customMusicFileName.ifBlank { "Import Custom Music File" },
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -1541,7 +1334,7 @@ private fun VisualGalleryCard(
     onClearCustomPhoto: () -> Unit,
     onApplyBrandKit: () -> Unit
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val imagesDir = remember(context) { java.io.File(context.filesDir, "images") }
 
     Card(
@@ -1563,7 +1356,7 @@ private fun VisualGalleryCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Filled.Image, contentDescription = "Background images", tint = VoiceCyan, modifier = Modifier.size(18.dp))
-                    Text("Images & Multi-Scene Slideshow", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                    Text("Background Photos & Slideshow", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
                 }
                 if (customImageFileName.isNotBlank()) {
                     OutlinedButton(onClick = onClearCustomPhoto, modifier = Modifier.height(48.dp)) {
@@ -1591,7 +1384,7 @@ private fun VisualGalleryCard(
                         AsyncImage(
                             model = presetDrawableRes(p),
                             contentDescription = p.label,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(width = 74.dp, height = 104.dp)
                                 .clip(RoundedCornerShape(10.dp))
@@ -1611,7 +1404,6 @@ private fun VisualGalleryCard(
                 }
             }
 
-            // Multi-scene real photo slideshow section
             if (slideshowImages.isNotEmpty()) {
                 ToggleRow(
                     label = "Auto-Switch Scenes (${slideshowImages.size} photos)",
@@ -1636,7 +1428,7 @@ private fun VisualGalleryCard(
                             AsyncImage(
                                 model = file,
                                 contentDescription = "Slideshow scene ${idx + 1}",
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(10.dp))
@@ -1693,11 +1485,11 @@ private fun VisualGalleryCard(
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Building Real Photo Slideshow…")
+                    Text("Building Photo Slideshow…")
                 } else {
                     Icon(Icons.Filled.ViewQuilt, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (slideshowImages.isEmpty()) "Auto-Build 4-Photo Slideshow (Free)" else "Rebuild Real Photo Slideshow")
+                    Text(if (slideshowImages.isEmpty()) "Auto-Build 4-Photo Slideshow" else "Rebuild Photo Slideshow")
                 }
             }
 
@@ -1738,7 +1530,7 @@ private fun VisualGalleryCard(
             ) {
                 Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Apply My Brand Kit Defaults")
+                Text("Apply My Brand Kit")
             }
         }
     }
@@ -1771,13 +1563,9 @@ private fun SafeRealPhotoBrowserSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Text("Copyright-Free Real Photos", style = MaterialTheme.typography.headlineSmall, color = InkPrimary)
             Text(
-                text = "Copyright-Free Real Photos",
-                style = MaterialTheme.typography.headlineSmall,
-                color = InkPrimary
-            )
-            Text(
-                text = "Verified Public Domain, CC0 & CC BY photos from Wikimedia Commons (auto-adds attribution to YouTube description).",
+                text = "Verified Public Domain, CC0 & CC BY photos (auto-adds source credit).",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1792,24 +1580,18 @@ private fun SafeRealPhotoBrowserSheet(
                     onValueChange = { query = it },
                     label = { Text("Search topic (e.g. Chennai, ISRO)") },
                     singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("safe_photo_search_input")
+                    modifier = Modifier.weight(1f).testTag("safe_photo_search_input")
                 )
                 Button(
                     onClick = { onSearch(query) },
-                    modifier = Modifier
-                        .height(52.dp)
-                        .testTag("safe_photo_search_go_button")
+                    modifier = Modifier.height(52.dp).testTag("safe_photo_search_go_button")
                 ) {
                     Icon(Icons.Filled.Search, contentDescription = "Search photos")
                 }
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 quickTopics.forEach { topic ->
@@ -1826,12 +1608,7 @@ private fun SafeRealPhotoBrowserSheet(
 
             when (photosState) {
                 is UiState.Loading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = VoiceCyan)
                     }
                 }
@@ -1854,18 +1631,13 @@ private fun SafeRealPhotoBrowserSheet(
                         )
                     } else {
                         LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 360.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             val pairs = photos.chunked(2)
                             items(pairs.size) { rowIdx ->
                                 val rowItems = pairs[rowIdx]
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     rowItems.forEach { photo ->
                                         Card(
                                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1880,17 +1652,13 @@ private fun SafeRealPhotoBrowserSheet(
                                                     AsyncImage(
                                                         model = photo.thumbUrl,
                                                         contentDescription = photo.title,
-                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(110.dp)
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxWidth().height(110.dp)
                                                     )
                                                     Surface(
                                                         color = if (photo.isAttributionRequired) Color(0xCCFFB020) else Color(0xCC1DB954),
                                                         shape = RoundedCornerShape(6.dp),
-                                                        modifier = Modifier
-                                                            .align(Alignment.TopStart)
-                                                            .padding(6.dp)
+                                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                                                     ) {
                                                         Text(
                                                             text = photo.licenseName,
@@ -1901,12 +1669,7 @@ private fun SafeRealPhotoBrowserSheet(
                                                     }
                                                 }
                                                 Column(modifier = Modifier.padding(8.dp)) {
-                                                    Text(
-                                                        text = photo.title,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = InkPrimary,
-                                                        maxLines = 1
-                                                    )
+                                                    Text(photo.title, style = MaterialTheme.typography.labelSmall, color = InkPrimary, maxLines = 1)
                                                     Text(
                                                         text = if (photo.isAttributionRequired) "Auto-credit: ${photo.artist.ifBlank { "CC BY" }}" else "No credit needed",
                                                         style = MaterialTheme.typography.labelSmall,
@@ -1917,11 +1680,7 @@ private fun SafeRealPhotoBrowserSheet(
                                                         onClick = { onAddToSlideshow(photo) },
                                                         enabled = !isApplying,
                                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(top = 4.dp)
-                                                            .height(48.dp)
-                                                            .testTag("add_photo_to_slideshow_button")
+                                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp).testTag("add_photo_to_slideshow_button")
                                                     ) {
                                                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                                                         Spacer(Modifier.width(4.dp))
@@ -1931,9 +1690,7 @@ private fun SafeRealPhotoBrowserSheet(
                                             }
                                         }
                                     }
-                                    if (rowItems.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
+                                    if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -1990,9 +1747,7 @@ private fun ViewerQuestionEditorCard(
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 quickPrompts.forEachIndexed { idx, (q, a, b) ->
@@ -2016,15 +1771,10 @@ private fun ViewerQuestionEditorCard(
                 label = { Text("Ask viewers (Tamil or English)") },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = scriptFontFamilyFor(question)),
                 maxLines = 2,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("viewer_question_input")
+                modifier = Modifier.fillMaxWidth().testTag("viewer_question_input")
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = optionA,
                     onValueChange = onOptionAChange,
@@ -2045,10 +1795,7 @@ private fun ViewerQuestionEditorCard(
 
             Button(
                 onClick = onSaveQuestion,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("save_viewer_question_button")
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_viewer_question_button")
             ) {
                 Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -2061,9 +1808,7 @@ private fun ViewerQuestionEditorCard(
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

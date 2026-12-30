@@ -104,9 +104,11 @@ fun CrashDiagnosticsCard(
                         )
                         Text(
                             text = if (latest == null) {
-                                "Auto-captures crashes & uploads to your database"
+                                "Only crash diagnostics sync to DB • Auto-rectified by triggers"
                             } else {
-                                "${crashLogs.size} report(s)" + if (pendingCount > 0) " • $pendingCount pending upload" else " • Synced to database"
+                                val fixedCount = crashLogs.count { it.autoRectified }
+                                "${crashLogs.size} diagnostic(s) • $fixedCount auto-rectified" +
+                                    if (pendingCount > 0) " • $pendingCount pending sync" else " • Synced to DB"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -118,14 +120,16 @@ fun CrashDiagnosticsCard(
                     color = when {
                         latest == null -> StudioGreen.copy(alpha = 0.16f)
                         pendingCount > 0 -> CaptionAmber.copy(alpha = 0.2f)
+                        crashLogs.all { it.autoRectified } -> StudioGreen.copy(alpha = 0.18f)
                         else -> BroadcastRed.copy(alpha = 0.18f)
                     },
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
                         text = when {
-                            latest == null -> "0 Crashes"
+                            latest == null -> "Healthy"
                             pendingCount > 0 -> "$pendingCount Pending"
+                            crashLogs.all { it.autoRectified } -> "Auto-Fixed"
                             else -> "${crashLogs.size} Saved"
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -133,6 +137,7 @@ fun CrashDiagnosticsCard(
                         color = when {
                             latest == null -> StudioGreen
                             pendingCount > 0 -> CaptionAmber
+                            crashLogs.all { it.autoRectified } -> StudioGreen
                             else -> BroadcastRed
                         },
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -142,7 +147,7 @@ fun CrashDiagnosticsCard(
 
             if (latest == null) {
                 Text(
-                    text = "If any unexpected crash occurs, full device specs, screen breadcrumb, and stack trace are saved immediately and uploaded automatically on next launch.",
+                    text = "User files stay strictly on your device. Only crash diagnostics are synced to the database, and auto-triggers diagnose and repair local state automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -210,7 +215,7 @@ fun CrashDiagnosticsCard(
                             Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isUploading) "Uploading" else "Upload Now", maxLines = 1)
+                        Text(if (isUploading) "Fixing & Syncing" else "Diagnose & Sync", maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -276,11 +281,52 @@ private fun CrashEntrySummaryBox(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = if (entry.uploadedToCloud) "Uploaded to DB" else "Pending Upload",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (entry.uploadedToCloud) StudioGreen else CaptionAmber
-                )
+                Surface(
+                    color = if (entry.autoRectified) StudioGreen.copy(alpha = 0.16f) else CaptionAmber.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = if (entry.autoRectified) "AUTO-RECTIFIED" else "PENDING",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (entry.autoRectified) StudioGreen else CaptionAmber,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            if (entry.diagnosisSummary.isNotBlank() || entry.rectificationAction.isNotBlank()) {
+                Surface(
+                    color = StudioGreen.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "${entry.diagnosisCategory.ifBlank { "GENERAL" }} • ${entry.autoTriggerSource.ifBlank { "AUTO_TRIGGER" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = StudioGreen
+                        )
+                        if (entry.diagnosisSummary.isNotBlank()) {
+                            Text(
+                                text = entry.diagnosisSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkPrimary
+                            )
+                        }
+                        if (entry.rectificationAction.isNotBlank()) {
+                            Text(
+                                text = "Auto-fix: ${entry.rectificationAction}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VoiceCyan
+                            )
+                        }
+                    }
+                }
             }
 
             Text(
@@ -297,6 +343,7 @@ private fun CrashEntrySummaryBox(
                     append(" • ${entry.deviceModel.ifBlank { "Android" }}")
                     append(" • Android ${entry.androidRelease.ifBlank { "?" }}")
                     append(" • ${entry.lastScreen.ifBlank { "Launch" }}")
+                    append(if (entry.uploadedToCloud) " • DB Synced" else " • Local Queue")
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = VoiceCyan,
@@ -366,14 +413,14 @@ private fun CrashEntryMiniRow(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${entry.exceptionType.substringAfterLast('.')} • v${entry.appVersionName}",
+                    text = "${entry.exceptionType.substringAfterLast('.')} • ${entry.diagnosisCategory.ifBlank { "GENERAL" }}",
                     style = MaterialTheme.typography.labelMedium,
                     color = InkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${entry.formattedTimestamp()} • ${if (entry.uploadedToCloud) "DB" else "Pending"}",
+                    text = "${entry.formattedTimestamp()} • ${if (entry.autoRectified) "Auto-Fixed" else "Pending"} • ${if (entry.uploadedToCloud) "DB" else "Local"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
